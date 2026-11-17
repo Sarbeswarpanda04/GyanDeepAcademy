@@ -198,7 +198,7 @@ export default function TeacherScreen() {
             ]}
             onPress={() => router.push("/staff-attendance" as never)}
           >
-            <Feather name="calendar-check" size={16} color={WHITE} />
+            <Feather name="calendar" size={16} color={WHITE} />
             <Text style={styles.attendanceText}>Attendance</Text>
             <Feather name="arrow-up-right" size={15} color={WHITE} />
           </Pressable>

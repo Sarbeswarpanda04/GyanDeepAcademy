@@ -1,6 +1,9 @@
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Stack, router, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
+import * as Notifications from "expo-notifications";
+
 import { supabase } from "../lib/supabase";
 import AppLoadingScreen from "../components/AppLoadingScreen";
 
@@ -111,6 +114,7 @@ export default function RootLayout() {
     }
   }, []);
 
+  // Authentication and startup initialization.
   useEffect(() => {
     mountedRef.current = true;
 
@@ -150,7 +154,7 @@ export default function RootLayout() {
     };
   }, [redirectActiveTeacher]);
 
-  // Hide the native splash only after React has rendered the app UI.
+  // Hide native splash after app UI is ready.
   useEffect(() => {
     if (!startupComplete) {
       return;
@@ -163,6 +167,66 @@ export default function RootLayout() {
     void hideNativeSplash();
   }, [startupComplete]);
 
+  // Handle teacher timetable notification taps and action buttons.
+  useEffect(() => {
+    let active = true;
+    let handled = false;
+
+    const handleNotificationResponse = (
+      response: Notifications.NotificationResponse,
+    ) => {
+      if (!active || handled) {
+        return;
+      }
+
+      const data = response.notification.request.content.data;
+
+      if (data?.type !== "teacher_daily_timetable") {
+        return;
+      }
+
+      const isDefaultAction =
+        response.actionIdentifier ===
+        Notifications.DEFAULT_ACTION_IDENTIFIER;
+
+      const isTimetableAction =
+        response.actionIdentifier === "CHECK_TIMETABLE";
+
+      if (!isDefaultAction && !isTimetableAction) {
+        return;
+      }
+
+      handled = true;
+
+      router.push("/teacher/timetable" as never);
+    };
+
+    const subscription =
+      Notifications.addNotificationResponseReceivedListener(
+        handleNotificationResponse,
+      );
+
+    void Notifications.getLastNotificationResponseAsync()
+      .then((response) => {
+        if (response && active) {
+          handleNotificationResponse(response);
+          Notifications.clearLastNotificationResponse();
+        }
+      })
+      .catch((error) => {
+        console.warn(
+          "[notifications] Could not read last notification response:",
+          error,
+        );
+      });
+
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, []);
+
+  // All hooks must execute before this conditional return.
   if (!startupComplete) {
     return <AppLoadingScreen />;
   }
@@ -196,6 +260,7 @@ export default function RootLayout() {
       <Stack.Screen name="batches" />
       <Stack.Screen name="teacher/teacher-login" />
       <Stack.Screen name="teacher/teacher-dashboard" />
+      <Stack.Screen name="teacher/timetable" />
       <Stack.Screen name="notices" />
       <Stack.Screen name="notice-compose" />
     </Stack>

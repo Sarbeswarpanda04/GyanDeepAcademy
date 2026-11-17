@@ -508,61 +508,68 @@ export default function TeacherBooksScreen() {
           </View>
         ) : (
           <View style={s.bookGrid}>
-            {filteredBooks.map((book) => (
-              <TouchableOpacity
-                key={book.id}
-                style={s.bookCard}
-                activeOpacity={0.8}
-                onPress={() => openBook(book)}
-              >
-                <View style={s.cover}>
-                  {covers[book.id] ? (
-                    <Image
-                      source={{ uri: covers[book.id]! }}
-                      style={s.coverImage}
-                      resizeMode="cover"
-                    />
-                  ) : (
-                    <View style={s.coverFallback}>
-                      <Feather name="book-open" size={31} color={C.blue} />
 
-                      <Text style={s.pdfBadge}>PDF</Text>
-                    </View>
-                  )}
+{filteredBooks.map((book) => (
+  <TouchableOpacity
+    key={book.id}
+    style={s.bookCard}
+    activeOpacity={0.85}
+    onPress={() => openBook(book)}
+  >
+    <View style={s.cover}>
+      {covers[book.id] ? (
+        <Image
+          source={{ uri: covers[book.id]! }}
+          style={s.coverImage}
+          resizeMode="cover"
+        />
+      ) : (
+        <LinearGradient
+          colors={["#F1EBFF", "#DED1FF", "#CBB5FF"]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={s.coverFallback}
+        >
+          <View style={s.fallbackIcon}>
+            <Feather
+              name="book-open"
+              size={35}
+              color="#611CD0"
+            />
+          </View>
+        </LinearGradient>
+      )}
 
-                  <View style={s.openBadge}>
-                    <Feather name="book-open" size={13} color={C.white} />
-                  </View>
-                </View>
+      <View style={s.openBadge}>
+        <Feather name="arrow-up-right" size={14} color="#FFFFFF" />
+      </View>
+    </View>
 
-                <View style={s.bookInfo}>
-                  <Text style={s.bookName} numberOfLines={2}>
-                    {book.name}
-                  </Text>
+    <View style={s.bookInfo}>
+      <Text style={s.bookName} numberOfLines={2}>
+        {book.name}
+      </Text>
 
-                  <Text style={s.bookSubject} numberOfLines={1}>
-                    {classSubjects.find(
-                      (subject) => subject.id === book.subject_id,
-                    )?.name ??
-                      subjects.find((subject) => subject.id === book.subject_id)
-                        ?.name ??
-                      "Subject"}
-                  </Text>
+      <Text style={s.bookSubject} numberOfLines={1}>
+        {classSubjects.find(
+          (subject) => subject.id === book.subject_id
+        )?.name ??
+          subjects.find(
+            (subject) => subject.id === book.subject_id
+          )?.name ??
+          "Subject"}
+      </Text>
 
-                  <View style={s.metaRow}>
-                    <Feather name="file-text" size={11} color={C.muted} />
+      <View style={s.metaRow}>
+        <Feather name="file-text" size={12} color={C.muted} />
+        <Text style={s.metaText}>
+          {sizeLabel(book.file_size)}
+        </Text>
+      </View>
+    </View>
+  </TouchableOpacity>
+))}
 
-                    <Text style={s.metaText}>{sizeLabel(book.file_size)}</Text>
-                  </View>
-
-                  <View style={s.readRow}>
-                    <Text style={s.readText}>Read book</Text>
-
-                    <Feather name="arrow-up-right" size={14} color={C.blue} />
-                  </View>
-                </View>
-              </TouchableOpacity>
-            ))}
           </View>
         )}
       </ScrollView>
@@ -604,8 +611,7 @@ const s = StyleSheet.create({
 
     gap: 12,
 
-    
-  paddingTop: 35,
+    paddingTop: 35,
   },
 
   back: {
@@ -784,75 +790,92 @@ const s = StyleSheet.create({
 
   countText: { color: C.blue, fontSize: 11, fontWeight: "900" },
 
-  bookGrid: {
-    flexDirection: "row",
 
-    flexWrap: "wrap",
+bookGrid: {
+  flexDirection: "row",
+  flexWrap: "wrap",
+  justifyContent: "space-between",
+  rowGap: 16,
+},
 
-    justifyContent: "space-between",
+bookCard: {
+  width: "48.3%",
+  backgroundColor: "#FFFFFF",
+  borderRadius: 17,
+  borderWidth: 1,
+  borderColor: "#E8E3F5",
+  overflow: "hidden",
+},
 
-    rowGap: 13,
-  },
+cover: {
+  height: 190,
+  backgroundColor: "#EDE7FF",
+  position: "relative",
+  overflow: "hidden",
+},
 
-  bookCard: {
-    width: "48.3%",
+coverImage: {
+  width: "100%",
+  height: "100%",
+},
 
-    backgroundColor: C.white,
+coverFallback: {
+  flex: 1,
+  alignItems: "center",
+  justifyContent: "center",
+},
 
-    borderRadius: 17,
+fallbackIcon: {
+  width: 65,
+  height: 65,
+  borderRadius: 20,
+  backgroundColor: "rgba(255,255,255,0.65)",
+  alignItems: "center",
+  justifyContent: "center",
+},
 
-    borderWidth: 1,
+openBadge: {
+  position: "absolute",
+  right: 9,
+  top: 9,
+  width: 27,
+  height: 27,
+  borderRadius: 9,
+  backgroundColor: "rgba(36,19,68,0.85)",
+  alignItems: "center",
+  justifyContent: "center",
+},
 
-    borderColor: C.border,
+bookInfo: {
+  padding: 12,
+},
 
-    overflow: "hidden",
-  },
+bookName: {
+  color: "#241344",
+  fontSize: 13,
+  fontWeight: "800",
+  lineHeight: 18,
+  minHeight: 36,
+},
 
-  cover: { height: 154, backgroundColor: "#EDE7FF", position: "relative" },
+bookSubject: {
+  color: "#611CD0",
+  fontSize: 10,
+  fontWeight: "700",
+  marginTop: 5,
+},
 
-  coverImage: { width: "100%", height: "100%" },
+metaRow: {
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 5,
+  marginTop: 9,
+},
 
-  coverFallback: {
-    flex: 1,
-
-    alignItems: "center",
-
-    justifyContent: "center",
-
-    backgroundColor: "#EDE7FF",
-  },
-
-  pdfBadge: { color: C.blue, fontSize: 10, fontWeight: "900", marginTop: 8 },
-
-  openBadge: {
-    position: "absolute",
-
-    right: 9,
-
-    top: 9,
-
-    width: 27,
-
-    height: 27,
-
-    borderRadius: 9,
-
-    backgroundColor: C.navy,
-
-    alignItems: "center",
-
-    justifyContent: "center",
-  },
-
-  bookInfo: { padding: 11 },
-
-  bookName: { color: C.navy, fontSize: 13, fontWeight: "900", minHeight: 35 },
-
-  bookSubject: { color: C.blue, fontSize: 10, fontWeight: "800", marginTop: 6 },
-
-  metaRow: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 8 },
-
-  metaText: { color: C.muted, fontSize: 10 },
+metaText: {
+  color: "#718096",
+  fontSize: 10,
+},
 
   readRow: {
     flexDirection: "row",

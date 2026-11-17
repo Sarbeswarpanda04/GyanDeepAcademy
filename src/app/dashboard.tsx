@@ -190,7 +190,13 @@ const INSTITUTE_ACTIONS: Action[] = [
     color: C.purpleLight,
     iconColor: C.purple,
   },
-
+  {
+    title: "Notification settings",
+    icon: "bell",
+    route: "/notification-settings",
+    color: C.purplePale,
+    iconColor: C.purpleDark,
+  },
   {
     title: "Study material",
     icon: "book-open",

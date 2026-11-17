@@ -19,8 +19,8 @@ import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { supabase } from "../../lib/supabase";
-import Constants, { ExecutionEnvironment } from "expo-constants";
 import AppAlert, { type AppAlertType } from "../../components/AppAlert";
+import AppLoadingScreen from "../../components/AppLoadingScreen";
 
 const NAVY = "#241344";
 const PURPLE = "#611CD0";
@@ -69,72 +69,6 @@ export default function TeacherLoginScreen() {
     });
   };
 
-  /**
-   * Register the teacher's device for push notifications.
-   * This runs independently so a notification issue cannot block login.
-   */
-  const registerTeacherPush = async (userId: string) => {
-    try {
-      const isExpoGo =
-        Constants.executionEnvironment ===
-          ExecutionEnvironment.StoreClient ||
-        Constants.appOwnership === "expo";
-
-      if (isExpoGo) {
-        console.info(
-          "[teacher-login] Push notifications require a development or production build.",
-        );
-        return;
-      }
-
-      // Find the authenticated teacher's active institute membership.
-      const { data: memberships, error: membershipError } = await supabase
-        .from("institute_team_members")
-        .select("id, institute_id")
-        .eq("user_id", userId)
-        .eq("role", "teacher")
-        .eq("is_active", true)
-        .limit(2);
-
-      if (membershipError) {
-        throw membershipError;
-      }
-
-      if (!memberships || memberships.length === 0) {
-        throw new Error("No active teacher institute membership was found.");
-      }
-
-      // Do not guess which institute to use if the teacher belongs to multiple.
-      if (memberships.length > 1) {
-        console.warn(
-          "[teacher-login] Multiple active institute memberships found. Push registration skipped.",
-        );
-        return;
-      }
-
-      const instituteId = memberships[0].institute_id;
-
-      if (!instituteId) {
-        throw new Error("Institute ID is missing from teacher membership.");
-      }
-
-      const { registerTeacherPushNotifications } =
-        await import("../../lib/pushNotifications");
-
-      const registered =
-        await registerTeacherPushNotifications(instituteId);
-
-      console.info(
-        "[teacher-login] Push registration:",
-        registered ? "SUCCESS" : "NOT REGISTERED",
-      );
-    } catch (error) {
-      console.warn(
-        "[teacher-login] Push registration failed:",
-        error,
-      );
-    }
-  };
 
   const login = async () => {
     if (loading) return;
@@ -248,11 +182,11 @@ export default function TeacherLoginScreen() {
       // Step 4: Navigate to the dashboard after successful authentication.
       router.replace("/teacher/teacher-dashboard" as never);
 
-      // Step 5: Register push notifications in the background.
-      // Push registration failure must not interrupt the login.
-      void registerTeacherPush(userId);
     } catch (error: unknown) {
       console.error("[teacher-login] Login failed:", error);
+
+      // Restore the login form only when authentication fails.
+      setLoading(false);
 
       showAlert(
         "Login failed",
@@ -261,10 +195,14 @@ export default function TeacherLoginScreen() {
           : "Check your mobile number and PIN, then try again.",
         "error",
       );
-    } finally {
-      setLoading(false);
     }
   };
+
+  // Show the shared full-screen splash while the teacher is authenticating.
+  // On success, keep it visible until router.replace mounts the dashboard.
+  if (loading) {
+    return <AppLoadingScreen />;
+  }
 
   return (
     <View style={styles.screen}>
@@ -833,7 +771,7 @@ const styles = StyleSheet.create({
   },
 
   pinHiddenInput: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     opacity: 0.02,
     color: "transparent",
     backgroundColor: "transparent",

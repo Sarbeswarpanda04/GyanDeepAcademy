@@ -1,56 +1,165 @@
-import React, { useCallback, useEffect, useState } from "react";
+
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   Linking,
-  SafeAreaView,
   StatusBar,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from "react-native";
-import { Stack, useLocalSearchParams, useRouter } from "expo-router";
+
+import {
+  Stack,
+  useLocalSearchParams,
+  useRouter,
+} from "expo-router";
+
 import { Feather } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
+
 import * as Sharing from "expo-sharing";
 import * as FileSystem from "expo-file-system/legacy";
+
 import { supabase } from "../../lib/supabase";
+
+// ==================================================
+// THEME
+// ==================================================
+
+const C = {
+  purple: "#611CD0",
+  purpleDark: "#44109D",
+  purpleBright: "#4C02F7",
+
+  navy: "#241344",
+  bg: "#F3F3FF",
+  white: "#FFFFFF",
+
+  muted: "#718096",
+  border: "#E8E3F5",
+  lavender: "#EDE7FF",
+
+  red: "#D9535D",
+  green: "#15966A",
+};
+
+const BUCKET = "institute-books";
+const SIGNED_URL_EXPIRY = 3600;
+
+// ==================================================
+// TYPES
+// ==================================================
 
 type Book = {
   id: string;
   name: string;
   pdf_path: string;
   is_active: boolean;
+  institute_id: string;
 };
 
-const BUCKET = "institute-books";
-const PURPLE = "#611CD0";
-const PURPLE_DARK = "#44109D";
-const PURPLE_BRIGHT = "#4C02F7";
-const BG = "#F3F3FF";
-const INK = "#241344";
-const MUTED = "#718096";
-const BORDER = "#E8E3F5";
-const LAVENDER = "#EDE7FF";
-const WHITE = "#FFFFFF";
+type TeacherMembership = {
+  institute_id: string;
+};
+
+// ==================================================
+// HELPERS
+// ==================================================
+
+function normalizeStoragePath(path: string) {
+  return path
+    .replace(/^\/+/, "")
+    .replace(new RegExp(`^${BUCKET}/`), "");
+}
+
+function getSafeFileName(name: string) {
+  return (
+    name
+      .replace(/[<>:"/\\|?*\u0000-\u001F]/g, "_")
+      .trim()
+      .slice(0, 120) || "GyanDeep_Book"
+  );
+}
+
+// ==================================================
+// MAIN SCREEN
+// ==================================================
 
 export default function TeacherBookViewer() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ bookId?: string | string[] }>();
+
+  const params = useLocalSearchParams<{
+    bookId?: string | string[];
+  }>();
+
   const bookId = Array.isArray(params.bookId)
     ? params.bookId[0]
     : params.bookId;
 
+  // ------------------------------------------------
+  // STATE
+  // ------------------------------------------------
+
   const [book, setBook] = useState<Book | null>(null);
+
   const [pdfUrl, setPdfUrl] = useState("");
+
   const [loading, setLoading] = useState(true);
+
   const [webLoading, setWebLoading] = useState(true);
+
+  const [viewerError, setViewerError] = useState(false);
+
   const [error, setError] = useState("");
+
   const [downloading, setDownloading] = useState(false);
 
+  const [viewerAttempt, setViewerAttempt] = useState(0);
+
+  // Prevent outdated requests from updating state.
+  const requestId = useRef(0);
+
+  // Prevent duplicate download actions.
+  const downloadLock = useRef(false);
+
+  // ------------------------------------------------
+  // CREATE SIGNED URL
+  // ------------------------------------------------
+
+  const createPdfUrl = useCallback(async (path: string) => {
+    const objectPath = normalizeStoragePath(path);
+
+    if (!objectPath) {
+      throw new Error("Invalid PDF storage path.");
+    }
+
+    const { data, error: storageError } = await supabase.storage
+      .from(BUCKET)
+      .createSignedUrl(objectPath, SIGNED_URL_EXPIRY);
+
+    if (storageError) throw storageError;
+
+    if (!data?.signedUrl) {
+      throw new Error("Unable to generate secure PDF link.");
+    }
+
+    return data.signedUrl;
+  }, []);
+
+  // ------------------------------------------------
+  // LOAD BOOK
+  // ------------------------------------------------
+
   const loadBook = useCallback(async () => {
+    const currentRequest = ++requestId.current;
+
+    const isCurrent = () => currentRequest === requestId.current;
+
     if (!bookId) {
       setError("Book ID is missing.");
       setLoading(false);
@@ -59,489 +168,820 @@ export default function TeacherBookViewer() {
 
     setLoading(true);
     setError("");
+    setBook(null);
     setPdfUrl("");
+    setViewerError(false);
+    setWebLoading(true);
+    setViewerAttempt(0);
 
     try {
+      // 1. Authenticate teacher
+
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+
+      if (authError) throw authError;
+
+      if (!isCurrent()) return;
+
+      if (!user) {
+        router.replace("/teacher/teacher-login" as never);
+        return;
+      }
+
+      // 2. Verify active teacher membership.
+      // A teacher with multiple active institutes must
+      // have an explicit institute-selection flow.
+
+      const { data: memberships, error: memberError } = await supabase
+        .from("institute_team_members")
+        .select("institute_id")
+        .eq("user_id", user.id)
+        .eq("role", "teacher")
+        .eq("is_active", true)
+        .limit(2);
+
+      if (memberError) throw memberError;
+
+      if (!isCurrent()) return;
+
+      const activeMemberships =
+        (memberships ?? []) as TeacherMembership[];
+
+      if (activeMemberships.length === 0) {
+        throw new Error("Your active teacher profile was not found.");
+      }
+
+      if (activeMemberships.length > 1) {
+        throw new Error(
+          "Multiple active institute profiles found. Please select your institute first."
+        );
+      }
+
+      const instituteId = activeMemberships[0].institute_id;
+
+      // 3. Fetch only this institute's active book.
+
       const { data, error: dbError } = await supabase
         .from("institute_books")
-        .select("id,name,pdf_path,is_active")
+        .select("id,name,pdf_path,is_active,institute_id")
         .eq("id", bookId)
+        .eq("institute_id", instituteId)
         .eq("is_active", true)
         .single();
 
       if (dbError) throw dbError;
-      if (!data?.pdf_path) throw new Error("PDF file not found.");
 
-      const { data: signed, error: storageError } = await supabase.storage
-        .from(BUCKET)
-        .createSignedUrl(data.pdf_path, 3600);
+      if (!isCurrent()) return;
 
-      if (storageError) throw storageError;
+      if (!data?.pdf_path) {
+        throw new Error("PDF file not found.");
+      }
+
+      // 4. Generate signed URL.
+
+      const signedUrl = await createPdfUrl(data.pdf_path);
+
+      if (!isCurrent()) return;
 
       setBook(data as Book);
-      setPdfUrl(signed.signedUrl);
+      setPdfUrl(signedUrl);
+
       setWebLoading(true);
+      setViewerError(false);
+
     } catch (err) {
+      if (!isCurrent()) return;
+
       console.error("Book loading error:", err);
+
       setError(
-        err instanceof Error ? err.message : "Unable to load this book.",
+        err instanceof Error
+          ? err.message
+          : "Unable to load this book."
       );
+
     } finally {
-      setLoading(false);
+      if (isCurrent()) {
+        setLoading(false);
+      }
     }
-  }, [bookId]);
+  }, [bookId, router, createPdfUrl]);
+
+  // ------------------------------------------------
+  // INITIAL LOAD AND CLEANUP
+  // ------------------------------------------------
 
   useEffect(() => {
     void loadBook();
+
+    return () => {
+      requestId.current += 1;
+    };
   }, [loadBook]);
 
-  const downloadBook = async () => {
-    if (!book || !pdfUrl) return;
+  // ------------------------------------------------
+  // REFRESH PDF URL
+  // ------------------------------------------------
 
+  const refreshPdfUrl = useCallback(async () => {
+    if (!book?.pdf_path) {
+      throw new Error("Book information is unavailable.");
+    }
+
+    const freshUrl = await createPdfUrl(book.pdf_path);
+
+    setPdfUrl(freshUrl);
+
+    return freshUrl;
+  }, [book, createPdfUrl]);
+
+  // ------------------------------------------------
+  // DOWNLOAD AND SHARE
+  // ------------------------------------------------
+
+  const downloadBook = async () => {
+    if (!book || downloading || downloadLock.current) return;
+
+    downloadLock.current = true;
     setDownloading(true);
 
     try {
-      const directory = FileSystem.cacheDirectory;
-      if (!directory) throw new Error("File storage is unavailable.");
+      // Generate a fresh signed URL before downloading.
 
-      const safeName =
-        book.name.replace(/[<>:"/\\|?*\u0000-\u001F]/g, "_") || "book";
-      const destination = `${directory}${safeName}.pdf`;
-      const result = await FileSystem.downloadAsync(pdfUrl, destination);
+      const freshUrl = await refreshPdfUrl();
+
+      const directory = FileSystem.cacheDirectory;
+
+      if (!directory) {
+        throw new Error("File storage is unavailable.");
+      }
+
+      const safeName = getSafeFileName(book.name);
+
+      const destination =
+        `${directory}${safeName}_${Date.now()}.pdf`;
+
+      const result = await FileSystem.downloadAsync(
+        freshUrl,
+        destination
+      );
 
       if (result.status < 200 || result.status >= 300) {
-        throw new Error("Could not download the PDF.");
+        throw new Error("Unable to download PDF.");
       }
 
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(result.uri, {
-          mimeType: "application/pdf",
-          dialogTitle: `Share ${book.name}`,
-          UTI: "com.adobe.pdf",
-        });
-      } else {
-        Alert.alert("Downloaded", "The PDF was downloaded to app cache.");
+      // Verify sharing support.
+
+      const canShare = await Sharing.isAvailableAsync();
+
+      if (!canShare) {
+        Alert.alert(
+          "PDF downloaded",
+          "The PDF is stored in temporary app storage. Sharing is unavailable on this device."
+        );
+        return;
       }
+
+      await Sharing.shareAsync(result.uri, {
+        mimeType: "application/pdf",
+        dialogTitle: "Save or share your book",
+        UTI: "com.adobe.pdf",
+      });
+
     } catch (err) {
+      console.error("PDF download error:", err);
+
       Alert.alert(
         "Download failed",
-        err instanceof Error ? err.message : "Please try again.",
+        err instanceof Error
+          ? err.message
+          : "Please try again."
       );
+
     } finally {
+      downloadLock.current = false;
       setDownloading(false);
     }
   };
 
+  // ------------------------------------------------
+  // OPEN PDF EXTERNALLY
+  // ------------------------------------------------
+
+  const openExternal = async () => {
+    if (!book) return;
+
+    try {
+      // Use a fresh URL to avoid expired links.
+
+      const freshUrl = await refreshPdfUrl();
+
+      await Linking.openURL(freshUrl);
+
+    } catch (err) {
+      Alert.alert(
+        "Unable to open PDF",
+        err instanceof Error
+          ? err.message
+          : "Please try again."
+      );
+    }
+  };
+
+  // ------------------------------------------------
+  // RETRY PDF PREVIEW
+  // ------------------------------------------------
+
+  const retryViewer = () => {
+    setViewerError(false);
+    setWebLoading(true);
+    setViewerAttempt((old) => old + 1);
+  };
+
+  // ==================================================
+  // LOADING SCREEN
+  // ==================================================
+
+  if (loading) {
+    return (
+      <SafeAreaView
+        style={styles.screen}
+        edges={["top", "bottom"]}
+      >
+        <StatusBar
+          backgroundColor={C.bg}
+          barStyle="dark-content"
+        />
+
+        <View style={styles.center}>
+          <View style={styles.loadingIcon}>
+            <ActivityIndicator
+              size="large"
+              color={C.purple}
+            />
+          </View>
+
+          <Text style={styles.loadingText}>
+            Loading book...
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  // ==================================================
+  // MAIN SCREEN
+  // ==================================================
+
   return (
-    <SafeAreaView style={styles.screen}>
-      <StatusBar barStyle="dark-content" backgroundColor={BG} />
+    <SafeAreaView
+      style={styles.screen}
+      edges={["top", "bottom"]}
+    >
+      <StatusBar
+        backgroundColor={C.purpleDark}
+        barStyle="light-content"
+      />
+
       <Stack.Screen
         options={{
-          title: book?.name ?? "PDF Reader",
           headerShown: false,
         }}
       />
 
-      <View style={styles.header}>
+      {/* --------------------------------------------
+          HEADER
+      -------------------------------------------- */}
+
+      <LinearGradient
+        colors={[
+          "#611CD0",
+          "#44109D",
+          "#4C02F7",
+        ]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={styles.header}
+      >
         <TouchableOpacity
           accessibilityRole="button"
           accessibilityLabel="Go back"
-          style={styles.backButton}
+          style={styles.headerButton}
           onPress={() => router.back()}
-          activeOpacity={0.8}
+          activeOpacity={0.75}
         >
-          <Feather name="arrow-left" size={20} color={INK} />
+          <Feather
+            name="arrow-left"
+            size={21}
+            color={C.white}
+          />
         </TouchableOpacity>
-        <View style={styles.headerCopy}>
-          <Text style={styles.eyebrow}>TEACHER LIBRARY</Text>
-          <Text style={styles.headerTitle} numberOfLines={1}>
-            {book?.name ?? "PDF Reader"}
+
+        <View style={styles.headerTitleBox}>
+          <Text
+            style={styles.headerTitle}
+            numberOfLines={1}
+          >
+            {book?.name ?? "Book Reader"}
+          </Text>
+
+          <Text style={styles.headerSubtitle}>
+            GyanDeep Academy
           </Text>
         </View>
+
         <TouchableOpacity
           accessibilityRole="button"
           accessibilityLabel="Download or share PDF"
+          style={[
+            styles.headerButton,
+            downloading && styles.disabledButton,
+          ]}
           onPress={downloadBook}
           disabled={!pdfUrl || downloading}
-          activeOpacity={0.85}
-          style={[
-            styles.downloadButton,
-            (!pdfUrl || downloading) && styles.downloadButtonDisabled,
-          ]}
+          activeOpacity={0.75}
         >
           {downloading ? (
-            <ActivityIndicator size="small" color={WHITE} />
+            <ActivityIndicator
+              size="small"
+              color={C.white}
+            />
           ) : (
-            <Feather name="download" size={16} color={WHITE} />
+            <Feather
+              name="download"
+              size={19}
+              color={C.white}
+            />
           )}
-          <Text style={styles.downloadText}>
-            {downloading ? "Saving" : "Save"}
-          </Text>
         </TouchableOpacity>
-      </View>
+      </LinearGradient>
 
-      <View style={styles.readerHeading}>
-        <LinearGradient
-          colors={[PURPLE, PURPLE_DARK, PURPLE_BRIGHT]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.readerIcon}
-        >
-          <Feather name="book-open" size={22} color={WHITE} />
-        </LinearGradient>
-        <View style={styles.readerCopy}>
-          <Text style={styles.readerTitle}>Book reader</Text>
-          <Text style={styles.readerSubtitle}>
-            Read your study material or save a copy
-          </Text>
-        </View>
-        <View style={styles.pdfPill}>
-          <Feather name="file-text" size={12} color={PURPLE} />
-          <Text style={styles.pdfPillText}>PDF</Text>
-        </View>
-      </View>
+      {/* --------------------------------------------
+          ERROR STATE
+      -------------------------------------------- */}
 
-      {loading ? (
+      {error ? (
         <View style={styles.center}>
-          <View style={styles.stateIcon}>
-            <ActivityIndicator size="large" color={PURPLE} />
-          </View>
-          <Text style={styles.stateTitle}>Loading your book</Text>
-          <Text style={styles.message}>Preparing the PDF for reading…</Text>
-        </View>
-      ) : error ? (
-        <View style={styles.center}>
-          <View style={styles.stateIcon}>
-            <Feather name="alert-circle" size={25} color="#D9535D" />
-          </View>
-          <Text style={styles.stateTitle}>Couldn’t open this book</Text>
-          <Text style={styles.error}>{error}</Text>
-          <TouchableOpacity
-            accessibilityRole="button"
-            style={styles.retry}
-            onPress={() => void loadBook()}
-            activeOpacity={0.85}
-          >
-            <Feather name="refresh-cw" size={15} color={WHITE} />
-            <Text style={styles.retryText}>Try again</Text>
-          </TouchableOpacity>
-        </View>
-      ) : pdfUrl ? (
-        <View style={styles.viewerCard}>
-          <View style={styles.viewerTopbar}>
-            <View style={styles.viewerDot} />
-            <Text style={styles.viewerLabel}>DOCUMENT PREVIEW</Text>
-            <View style={styles.viewerSecure}>
-              <Feather name="shield" size={12} color="#15966A" />
-              <Text style={styles.viewerSecureText}>Secure link</Text>
-            </View>
-          </View>
-
-          <View style={styles.viewer}>
-            {webLoading && (
-              <View style={styles.loadingOverlay}>
-                <ActivityIndicator size="large" color={PURPLE} />
-                <Text style={styles.stateTitle}>Opening PDF</Text>
-                <Text style={styles.message}>This may take a moment…</Text>
-              </View>
-            )}
-
-            <WebView
-              key={pdfUrl}
-              source={{
-                uri: `https://docs.google.com/gview?embedded=1&url=${encodeURIComponent(pdfUrl)}`,
-              }}
-              style={styles.webview}
-              originWhitelist={["*"]}
-              javaScriptEnabled
-              domStorageEnabled
-              startInLoadingState
-              onLoadEnd={() => setWebLoading(false)}
-              onError={() => setWebLoading(false)}
+          <View style={styles.errorIcon}>
+            <Feather
+              name="alert-circle"
+              size={27}
+              color={C.red}
             />
           </View>
 
-          {!webLoading && (
+          <Text style={styles.errorTitle}>
+            Unable to open book
+          </Text>
+
+          <Text style={styles.errorMessage}>
+            {error}
+          </Text>
+
+          <TouchableOpacity
+            accessibilityRole="button"
+            style={styles.primaryButton}
+            onPress={() => void loadBook()}
+            activeOpacity={0.8}
+          >
+            <Feather
+              name="refresh-cw"
+              size={16}
+              color={C.white}
+            />
+
+            <Text style={styles.primaryButtonText}>
+              Try again
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+      ) : pdfUrl ? (
+
+        /* --------------------------------------------
+           PDF READER
+        -------------------------------------------- */
+
+        <View style={styles.readerContainer}>
+
+          {/* DOCUMENT */}
+
+          <View style={styles.viewer}>
+
+            {!viewerError && (
+              <WebView
+                key={`${pdfUrl}-${viewerAttempt}`}
+                source={{
+                  uri:
+                    "https://docs.google.com/gview?embedded=1&url=" +
+                    encodeURIComponent(pdfUrl),
+                }}
+                style={styles.webview}
+                originWhitelist={["*"]}
+                javaScriptEnabled
+                domStorageEnabled
+                startInLoadingState={false}
+                onLoadStart={() => {
+                  setWebLoading(true);
+                }}
+                onLoadEnd={() => {
+                  setWebLoading(false);
+                }}
+                onError={(event) => {
+                  console.error(
+                    "PDF WebView error:",
+                    event.nativeEvent.description
+                  );
+
+                  setWebLoading(false);
+                  setViewerError(true);
+                }}
+                onHttpError={(event) => {
+                  if (event.nativeEvent.statusCode >= 400) {
+                    setWebLoading(false);
+                    setViewerError(true);
+                  }
+                }}
+              />
+            )}
+
+            {/* LOADING OVERLAY */}
+
+            {webLoading && !viewerError && (
+              <View style={styles.loadingOverlay}>
+                <ActivityIndicator
+                  size="large"
+                  color={C.purple}
+                />
+
+                <Text style={styles.overlayText}>
+                  Opening book...
+                </Text>
+              </View>
+            )}
+
+            {/* PREVIEW ERROR */}
+
+            {viewerError && (
+              <View style={styles.viewerError}>
+
+                <View style={styles.errorIcon}>
+                  <Feather
+                    name="file-text"
+                    size={26}
+                    color={C.purple}
+                  />
+                </View>
+
+                <Text style={styles.errorTitle}>
+                  Preview unavailable
+                </Text>
+
+                <Text style={styles.errorMessage}>
+                  Try opening the PDF directly.
+                </Text>
+
+                <TouchableOpacity
+                  style={styles.primaryButton}
+                  onPress={openExternal}
+                  activeOpacity={0.8}
+                >
+                  <Feather
+                    name="external-link"
+                    size={16}
+                    color={C.white}
+                  />
+
+                  <Text style={styles.primaryButtonText}>
+                    Open PDF
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.tryAgain}
+                  onPress={retryViewer}
+                  activeOpacity={0.7}
+                >
+                  <Text style={styles.tryAgainText}>
+                    Try preview again
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+          </View>
+
+          {/* ----------------------------------------
+              BOTTOM ACTION BAR
+          ---------------------------------------- */}
+
+          <View style={styles.bottomBar}>
             <TouchableOpacity
               accessibilityRole="button"
-              style={styles.openButton}
-              onPress={() => void Linking.openURL(pdfUrl)}
-              activeOpacity={0.8}
+              style={styles.bottomAction}
+              onPress={openExternal}
+              activeOpacity={0.75}
             >
-              <Feather name="external-link" size={16} color={PURPLE} />
-              <Text style={styles.openButtonText}>Open PDF directly</Text>
-            </TouchableOpacity>
-          )}
-        </View>
-      ) : null}
+              <Feather
+                name="external-link"
+                size={17}
+                color={C.purple}
+              />
 
-      <View style={styles.footer}>
-        <Feather name="book-open" size={13} color={MUTED} />
-        <Text style={styles.footerText}>
-          GyanDeep Academy · Teacher Library
-        </Text>
-      </View>
+              <Text style={styles.bottomActionText}>
+                Open externally
+              </Text>
+            </TouchableOpacity>
+
+            <View style={styles.actionDivider} />
+
+            <TouchableOpacity
+              accessibilityRole="button"
+              style={styles.bottomAction}
+              onPress={downloadBook}
+              disabled={downloading}
+              activeOpacity={0.75}
+            >
+              {downloading ? (
+                <ActivityIndicator
+                  size="small"
+                  color={C.purple}
+                />
+              ) : (
+                <Feather
+                  name="download"
+                  size={17}
+                  color={C.purple}
+                />
+              )}
+
+              <Text style={styles.bottomActionText}>
+                {downloading ? "Saving..." : "Save PDF"}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+        </View>
+      ) : (
+        /* --------------------------------------------
+           EMPTY STATE
+        -------------------------------------------- */
+
+        <View style={styles.center}>
+          <View style={styles.errorIcon}>
+            <Feather
+              name="book-open"
+              size={27}
+              color={C.purple}
+            />
+          </View>
+
+          <Text style={styles.errorTitle}>
+            No PDF available
+          </Text>
+
+          <Text style={styles.errorMessage}>
+            This book does not have a PDF document.
+          </Text>
+        </View>
+      )}
     </SafeAreaView>
   );
 }
 
+// ==================================================
+// STYLES
+// ==================================================
+
 const styles = StyleSheet.create({
+
   screen: {
     flex: 1,
-    backgroundColor: BG,
+    backgroundColor: C.bg,
   },
+
+  // HEADER
+
   header: {
-    minHeight: 72,
+    minHeight: 68,
     paddingHorizontal: 16,
-    paddingVertical: 12,
-    paddingTop: 35,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 11,
-    backgroundColor: BG,
-  },
-  backButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 15,
-    backgroundColor: WHITE,
-    borderWidth: 1,
-    borderColor: BORDER,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  headerCopy: {
-    flex: 1,
-    minWidth: 0,
-  },
-  eyebrow: {
-    color: PURPLE,
-    fontSize: 9,
-    letterSpacing: 1.35,
-    fontWeight: "800",
-  },
-  headerTitle: {
-    color: INK,
-    fontSize: 16,
-    fontWeight: "800",
-    marginTop: 3,
-  },
-  downloadButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 7,
-    minHeight: 42,
-    paddingHorizontal: 13,
-    borderRadius: 14,
-    backgroundColor: PURPLE,
-  },
-  downloadButtonDisabled: {
-    opacity: 0.55,
-  },
-  downloadText: {
-    color: WHITE,
-    fontSize: 12,
-    fontWeight: "800",
-  },
-  readerHeading: {
-    marginHorizontal: 16,
-    marginTop: 4,
-    marginBottom: 14,
-    padding: 14,
-    borderRadius: 20,
-    backgroundColor: WHITE,
-    borderWidth: 1,
-    borderColor: BORDER,
+    paddingVertical: 10,
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
   },
-  readerIcon: {
-    width: 46,
-    height: 46,
-    borderRadius: 15,
+
+  headerButton: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    backgroundColor: "rgba(255,255,255,0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.18)",
     alignItems: "center",
     justifyContent: "center",
   },
-  readerCopy: {
+
+  disabledButton: {
+    opacity: 0.55,
+  },
+
+  headerTitleBox: {
     flex: 1,
     minWidth: 0,
   },
-  readerTitle: {
-    color: INK,
+
+  headerTitle: {
+    color: C.white,
     fontSize: 15,
     fontWeight: "800",
   },
-  readerSubtitle: {
-    color: MUTED,
-    fontSize: 11,
-    lineHeight: 16,
-    marginTop: 4,
-  },
-  pdfPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    backgroundColor: LAVENDER,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 20,
-  },
-  pdfPillText: {
-    color: PURPLE,
+
+  headerSubtitle: {
+    color: "#E9DDFF",
     fontSize: 10,
-    fontWeight: "900",
-    letterSpacing: 0.6,
+    marginTop: 3,
+    fontWeight: "500",
   },
-  viewerCard: {
+
+  // READER
+
+  readerContainer: {
     flex: 1,
-    marginHorizontal: 12,
-    marginBottom: 8,
-    overflow: "hidden",
-    borderRadius: 20,
-    backgroundColor: WHITE,
-    borderWidth: 1,
-    borderColor: BORDER,
-    shadowColor: "#321064",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.06,
-    shadowRadius: 12,
-    elevation: 2,
+    paddingHorizontal: 10,
+    paddingTop: 10,
+    paddingBottom: 5,
   },
-  viewerTopbar: {
-    minHeight: 42,
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 14,
-    gap: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: BORDER,
-    backgroundColor: WHITE,
-  },
-  viewerDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: PURPLE,
-  },
-  viewerLabel: {
-    flex: 1,
-    color: MUTED,
-    fontSize: 9,
-    fontWeight: "900",
-    letterSpacing: 1,
-  },
-  viewerSecure: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: "#E4F7EF",
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderRadius: 10,
-  },
-  viewerSecureText: {
-    color: "#15966A",
-    fontSize: 9,
-    fontWeight: "800",
-  },
+
   viewer: {
     flex: 1,
-    backgroundColor: BG,
+    backgroundColor: C.white,
+    borderRadius: 17,
+    overflow: "hidden",
+    borderWidth: 1,
+    borderColor: C.border,
   },
+
   webview: {
     flex: 1,
-    backgroundColor: BG,
+    backgroundColor: C.white,
   },
+
+  // LOADING
+
+  loadingIcon: {
+    width: 65,
+    height: 65,
+    borderRadius: 21,
+    backgroundColor: C.lavender,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  loadingText: {
+    color: C.muted,
+    fontSize: 12,
+    fontWeight: "600",
+    marginTop: 13,
+  },
+
+loadingOverlay: {
+  position: "absolute",
+  top: 0,
+  right: 0,
+  bottom: 0,
+  left: 0,
+  zIndex: 2,
+  backgroundColor: C.white,
+  alignItems: "center",
+  justifyContent: "center",
+  gap: 12,
+},
+
+  overlayText: {
+    color: C.muted,
+    fontSize: 12,
+    fontWeight: "600",
+  },
+
+  // BOTTOM BAR
+
+  bottomBar: {
+    minHeight: 57,
+    marginTop: 9,
+    marginBottom: 3,
+    backgroundColor: C.white,
+    borderWidth: 1,
+    borderColor: C.border,
+    borderRadius: 15,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-evenly",
+  },
+
+  bottomAction: {
+    flex: 1,
+    minHeight: 55,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+
+  bottomActionText: {
+    color: C.navy,
+    fontSize: 11,
+    fontWeight: "800",
+  },
+
+  actionDivider: {
+    width: 1,
+    height: 23,
+    backgroundColor: C.border,
+  },
+
+  // COMMON CENTER
+
   center: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 28,
-    paddingVertical: 30,
   },
-  stateIcon: {
+
+  // ERROR
+
+  errorIcon: {
     width: 62,
     height: 62,
-    borderRadius: 21,
-    backgroundColor: LAVENDER,
+    borderRadius: 20,
+    backgroundColor: C.lavender,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 4,
+    marginBottom: 12,
   },
-  stateTitle: {
-    color: INK,
+
+  errorTitle: {
+    color: C.navy,
     fontSize: 17,
-    fontWeight: "800",
-    textAlign: "center",
-    marginTop: 12,
-  },
-  message: {
-    color: MUTED,
-    marginTop: 7,
-    fontSize: 12,
-    lineHeight: 18,
+    fontWeight: "900",
     textAlign: "center",
   },
-  error: {
-    color: "#B42332",
-    textAlign: "center",
+
+  errorMessage: {
+    color: C.muted,
     fontSize: 12,
-    lineHeight: 18,
+    lineHeight: 19,
+    textAlign: "center",
     marginTop: 8,
   },
-  retry: {
-    marginTop: 18,
-    backgroundColor: PURPLE,
-    paddingHorizontal: 18,
+
+  // BUTTONS
+
+  primaryButton: {
+    marginTop: 20,
+    paddingHorizontal: 20,
     paddingVertical: 12,
     borderRadius: 13,
+    backgroundColor: C.purple,
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
     gap: 8,
   },
-  retryText: {
-    color: WHITE,
-    fontWeight: "800",
+
+  primaryButtonText: {
+    color: C.white,
     fontSize: 12,
-  },
-  loadingOverlay: {
-    ...StyleSheet.absoluteFill,
-    zIndex: 1,
-    backgroundColor: BG,
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 20,
-  },
-  openButton: {
-    minHeight: 48,
-    paddingHorizontal: 14,
-    flexDirection: "row",
-    gap: 8,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: WHITE,
-    borderTopWidth: 1,
-    borderTopColor: BORDER,
-  },
-  openButtonText: {
-    color: PURPLE,
     fontWeight: "800",
+  },
+
+  tryAgain: {
+    marginTop: 17,
+    padding: 8,
+  },
+
+  tryAgainText: {
+    color: C.purple,
     fontSize: 12,
+    fontWeight: "800",
   },
-  footer: {
-    minHeight: 28,
-    paddingHorizontal: 16,
-    paddingBottom: 17,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-  },
-  footerText: {
-    color: MUTED,
-    fontSize: 10,
-    fontWeight: "600",
-  },
+
+  // VIEWER ERROR
+
+viewerError: {
+  position: "absolute",
+  top: 0,
+  right: 0,
+  bottom: 0,
+  left: 0,
+  zIndex: 3,
+  backgroundColor: C.white,
+  alignItems: "center",
+  justifyContent: "center",
+  padding: 25,
+},
 });

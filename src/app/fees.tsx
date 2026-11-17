@@ -1387,7 +1387,7 @@ const shareReceiptText = async () => {
           </View>
           <View style={styles.heroFooterDot} />
           <View style={styles.heroFooterItem}>
-            <Feather name="shield-check" size={13} color="#E9D8FF" />
+            <Feather name="shield" size={13} color="#E9D8FF" />
             <Text style={styles.heroFooterText}>
               {canCollect ? "Collection enabled" : "View only"}
             </Text>

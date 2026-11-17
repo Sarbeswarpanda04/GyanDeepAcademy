@@ -1,3 +1,4 @@
+
 import React from "react";
 import {
   ActivityIndicator,
@@ -10,21 +11,27 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-export default function AppLoadingScreen() {
+const SPLASH_IMAGE = {
+  uri: "https://bilbhcqxbakcxbajsrci.supabase.co/storage/v1/object/public/splashscreen/splash.png",
+};
+
+type AppLoadingScreenProps = {
+  message?: string;
+};
+
+export default function AppLoadingScreen({
+  message = "Loading...",
+}: AppLoadingScreenProps) {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
   return (
     <View style={styles.root}>
-      <StatusBar
-        hidden
-        backgroundColor="#F4F9FF"
-        barStyle="dark-content"
-      />
+      <StatusBar hidden />
 
       <ImageBackground
-        source={require("../../assets/images/splash.png")}
-        style={styles.container}
+        source={SPLASH_IMAGE}
+        style={StyleSheet.absoluteFill}
         resizeMode="cover"
         accessibilityLabel="GyanDeep Academy splash screen"
       >
@@ -33,19 +40,14 @@ export default function AppLoadingScreen() {
             styles.loading,
             {
               top: height * 0.72,
+              width,
               paddingBottom: insets.bottom,
-              width: width,
             },
           ]}
         >
-          <ActivityIndicator
-            size="large"
-            color="#2585F5"
-          />
+          <ActivityIndicator size="large" color="#2585F5" />
 
-          <Text style={styles.loadingText}>
-            Loading...
-          </Text>
+          <Text style={styles.loadingText}>{message}</Text>
         </View>
       </ImageBackground>
     </View>
@@ -55,13 +57,6 @@ export default function AppLoadingScreen() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: "#F4F9FF",
-  },
-
-  container: {
-    flex: 1,
-    width: "100%",
-    height: "100%",
     backgroundColor: "#F4F9FF",
   },
 

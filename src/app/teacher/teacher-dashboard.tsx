@@ -14,17 +14,21 @@ import {
   TouchableOpacity,
   View,
   useWindowDimensions,
+  Linking,
+  Platform,
 } from "react-native";
 
 import { Feather } from "@expo/vector-icons";
 
 import * as ImagePicker from "expo-image-picker";
+import * as Notifications from "expo-notifications";
 
 import { LinearGradient } from "expo-linear-gradient";
 
 import { router } from "expo-router";
 
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import AppLoadingScreen from "../../components/AppLoadingScreen";
 
 import { supabase } from "../../lib/supabase";
 
@@ -375,8 +379,62 @@ export default function TeacherDashboard() {
   const [refreshing, setRefreshing] = useState(false);
 
   const [errorMessage, setErrorMessage] = useState("");
+  const [notificationBlocked, setNotificationBlocked] = useState(false);
+  const [notificationNeedsSettings, setNotificationNeedsSettings] = useState(false);
+  const [notificationBusy, setNotificationBusy] = useState(false);
 
   const [activeTab, setActiveTab] = useState<Tab>("Home");
+
+  const ensureTeacherNotifications = useCallback(async (instituteId: string) => {
+    setNotificationBusy(true);
+    setNotificationBlocked(false);
+    setNotificationNeedsSettings(false);
+
+    try {
+      if (Platform.OS === "android") {
+        await Notifications.setNotificationChannelAsync("default", {
+          name: "General Notifications",
+          importance: Notifications.AndroidImportance.MAX,
+          vibrationPattern: [0, 250, 250, 250],
+          sound: "default",
+        });
+      }
+
+      let permission = await Notifications.getPermissionsAsync();
+
+      if (!permission.granted && permission.canAskAgain) {
+        permission = await Notifications.requestPermissionsAsync();
+      }
+
+      if (!permission.granted) {
+        setNotificationNeedsSettings(!permission.canAskAgain);
+        setNotificationBlocked(true);
+        return false;
+      }
+
+      const { registerTeacherPushNotifications } =
+        await import("../../lib/pushNotifications");
+
+      const registered = await registerTeacherPushNotifications(instituteId);
+
+      if (!registered) {
+        console.warn(
+          "[teacher-dashboard] Notification permission is granted, but push-token registration did not complete. Check the push registration logs.",
+        );
+      }
+
+      // Do not block dashboard access when Android permission is granted.
+      // Token registration can be retried separately.
+      return true;
+    } catch (error) {
+      console.error("[teacher-dashboard] Notification setup failed:", error);
+      setNotificationBlocked(true);
+      setNotificationNeedsSettings(false);
+      return false;
+    } finally {
+      setNotificationBusy(false);
+    }
+  }, []);
 
   const loadDashboard = useCallback(async () => {
     setErrorMessage("");
@@ -419,6 +477,13 @@ export default function TeacherDashboard() {
           "No active teacher profile is linked to this login. Please contact your institute owner.",
         );
 
+        return;
+      }
+
+      // Teachers must grant notification permission before entering the dashboard.
+      const notificationsReady = await ensureTeacherNotifications(member.institute_id);
+      if (!notificationsReady) {
+        setTeacher(null);
         return;
       }
 
@@ -491,7 +556,7 @@ export default function TeacherDashboard() {
 
       setRefreshing(false);
     }
-  }, []);
+  }, [ensureTeacherNotifications]);
 
   useEffect(() => {
     void loadDashboard();
@@ -803,14 +868,55 @@ export default function TeacherDashboard() {
     );
   };
 
-  if (loading) {
+if (loading) {
+  return <AppLoadingScreen message="Preparing your workspace..." />;
+}
+
+  if (notificationBlocked) {
     return (
-      <View style={styles.center}>
+      <View style={styles.notificationGate}>
         <StatusBar barStyle="dark-content" backgroundColor={BG} />
-
-        <ActivityIndicator size="large" color={BLUE} />
-
-        <Text style={styles.loadingText}>Preparing your workspace…</Text>
+        <View style={styles.notificationGateIcon}>
+          <Feather name="bell" size={34} color={PURPLE} />
+        </View>
+        <Text style={styles.notificationGateTitle}>Enable Notifications</Text>
+        <Text style={styles.notificationGateText}>
+          Notifications are required for your daily teaching timetable and important
+          institute updates. Please allow notifications to continue to your teacher dashboard.
+        </Text>
+        <TouchableOpacity
+          style={styles.notificationGateButton}
+          onPress={() => {
+            if (notificationNeedsSettings) {
+              void Linking.openSettings();
+            } else {
+              setLoading(true);
+              void loadDashboard();
+            }
+          }}
+          disabled={notificationBusy}
+          activeOpacity={0.85}
+        >
+          {notificationBusy ? (
+            <ActivityIndicator color={WHITE} />
+          ) : (
+            <>
+              <Feather
+                name={notificationNeedsSettings ? "settings" : "bell"}
+                size={18}
+                color={WHITE}
+              />
+              <Text style={styles.notificationGateButtonText}>
+                {notificationNeedsSettings ? "Open Notification Settings" : "Allow Notifications"}
+              </Text>
+            </>
+          )}
+        </TouchableOpacity>
+        <Text style={styles.notificationGateFootnote}>
+          {notificationNeedsSettings
+            ? "Notifications are disabled in Android settings. Enable them for GyanDeep Academy, then return to the app."
+            : "Your dashboard will open after notification permission is granted."}
+        </Text>
       </View>
     );
   }
@@ -1433,6 +1539,63 @@ export default function TeacherDashboard() {
 }
 
 const styles = StyleSheet.create({
+  notificationGate: {
+    flex: 1,
+    backgroundColor: BG,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 30,
+  },
+  notificationGateIcon: {
+    width: 82,
+    height: 82,
+    borderRadius: 26,
+    backgroundColor: "#EDE7FF",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 22,
+  },
+  notificationGateTitle: {
+    color: NAVY,
+    fontSize: 24,
+    fontWeight: "900",
+    textAlign: "center",
+  },
+  notificationGateText: {
+    color: MUTED,
+    fontSize: 14,
+    lineHeight: 22,
+    textAlign: "center",
+    marginTop: 12,
+    maxWidth: 360,
+  },
+  notificationGateButton: {
+    minHeight: 52,
+    width: "100%",
+    maxWidth: 360,
+    borderRadius: 15,
+    backgroundColor: PURPLE,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    marginTop: 25,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+  },
+  notificationGateButtonText: {
+    color: WHITE,
+    fontSize: 14,
+    fontWeight: "900",
+  },
+  notificationGateFootnote: {
+    color: MUTED,
+    fontSize: 11,
+    lineHeight: 17,
+    textAlign: "center",
+    marginTop: 15,
+    maxWidth: 340,
+  },
   screen: { flex: 1, backgroundColor: BG },
 
   center: {

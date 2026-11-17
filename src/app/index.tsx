@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
+
 import {
-  ActivityIndicator,
   Alert,
   Image,
   ImageSourcePropType,
@@ -11,23 +11,26 @@ import {
   Text,
   View,
 } from "react-native";
+
+import {
+  PURPLE,
+  PURPLE_DARK,
+  PURPLE_DEEP as PURPLE_BRIGHT,
+  WHITE,
+  TEXT,
+  MUTED,
+} from "@/constants/theme";
+
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
+
+
+import AppLoadingScreen from "../components/AppLoadingScreen";
 import { supabase } from "../lib/supabase";
 
-const PURPLE = "#611CD0";
-const PURPLE_DARK = "#44109D";
-const PURPLE_BRIGHT = "#4C02F7";
-const BACKGROUND = "#F3F3FF";
-const TEXT = "#1F2937";
-const MUTED = "#718096";
-const BORDER = "#E8E3F5";
-const WHITE = "#FFFFFF";
-
 const APP_LOGO: ImageSourcePropType = require("../../assets/images/icon.png");
-
 const roles = [
   {
     id: "owner",
@@ -117,7 +120,7 @@ export default function Index() {
           if (instituteData) {
             let logoUrl: string | null = instituteData.logo_url || null;
 
-            if (logoUrl && !/^https?:\/\//i.test(logoUrl)) {
+           if (logoUrl && !/^https?:\/\//i.test(logoUrl)) {
               const { data: signedData, error: storageError } =
                 await supabase.storage
                   .from("institute-assets")
@@ -182,25 +185,8 @@ export default function Index() {
   }
 
   if (checkingSession) {
-    return (
-      <SafeAreaView style={styles.loadingScreen}>
-        <StatusBar barStyle="light-content" backgroundColor={PURPLE_DARK} />
-        <LinearGradient
-          colors={[PURPLE, PURPLE_DARK, PURPLE_BRIGHT]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={StyleSheet.absoluteFill}
-        />
-        <View style={styles.loadingContent}>
-          <View style={styles.loadingLogoShadow}>
-            <Image source={APP_LOGO} style={styles.loadingLogoImage} resizeMode="contain" />
-          </View>
-          <ActivityIndicator size="large" color={WHITE} />
-          <Text style={styles.loadingText}>Preparing your experience...</Text>
-        </View>
-      </SafeAreaView>
-    );
-  }
+  return <AppLoadingScreen />;
+}
 
   const displayName = institute?.name || "GyanDeep Academy";
   const logoUri = !logoFailed ? institute?.logoUrl : null;
@@ -331,39 +317,6 @@ const styles = StyleSheet.create({
   safe: {
     flex: 1,
     backgroundColor: PURPLE_DARK,
-  },
-  loadingScreen: {
-    flex: 1,
-    backgroundColor: PURPLE_DARK,
-  },
-  loadingContent: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 18,
-  },
-  loadingLogoShadow: {
-    width: 108,
-    height: 108,
-    borderRadius: 32,
-    padding: 10,
-    backgroundColor: WHITE,
-    alignItems: "center",
-    justifyContent: "center",
-    shadowColor: "#180044",
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.35,
-    shadowRadius: 20,
-    elevation: 12,
-  },
-  loadingLogoImage: {
-    width: "100%",
-    height: "100%",
-  },
-  loadingText: {
-    color: "#F0E9FF",
-    fontSize: 13,
-    fontWeight: "600",
   },
   orbTop: {
     position: "absolute",

@@ -24,7 +24,8 @@
         "android.permission.WRITE_EXTERNAL_STORAGE",
         "android.permission.POST_NOTIFICATIONS"
       ],
-      "package": "com.sarbeswarpanda.GyanDeepAcademy"
+      "package": "com.sarbeswarpanda.GyanDeepAcademy",
+      "googleServicesFile": "./google-services.json"
     },
 
     "web": {

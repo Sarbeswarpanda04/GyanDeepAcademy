@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1032642373909",
+    "project_id": "gyandeep--academy",
+    "storage_bucket": "gyandeep--academy.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1032642373909:android:86d85618fae6c4dd98611c",
+        "android_client_info": {
+          "package_name": "com.sarbeswarpanda.GyanDeepAcademy"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAl-EUzXH_Ovi0SVjoAi7gEM8K7HfumvKo"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
