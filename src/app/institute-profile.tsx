@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -51,7 +50,7 @@ type DocumentNumber = {
   is_owner_number: boolean;
 };
 
-type ImageKind = "logo" | "signature";
+type ImageKind = "logo" | "stamp";
 
 function getObjectPath(storedUrl: string | null): string | null {
   if (!storedUrl) return null;
@@ -83,7 +82,7 @@ function getObjectPath(storedUrl: string | null): string | null {
 
 async function makeDisplayUrl(
   storedValue: string | null,
-  bucketIsPublic: boolean
+  bucketIsPublic: boolean,
 ): Promise<string | null> {
   if (!storedValue) return null;
 
@@ -117,8 +116,7 @@ export default function InstituteProfileScreen() {
   const [upi, setUpi] = useState("");
 
   const [logoDisplayUrl, setLogoDisplayUrl] = useState<string | null>(null);
-  const [signatureDisplayUrl, setSignatureDisplayUrl] =
-    useState<string | null>(null);
+  const [stampDisplayUrl, setStampDisplayUrl] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -160,7 +158,7 @@ export default function InstituteProfileScreen() {
       const { data, error } = await supabase
         .from("institutes")
         .select(
-          "id,name,address,contact_phone,slogan,contact_email,upi_id,logo_url,signature_url"
+          "id,name,address,contact_phone,slogan,contact_email,upi_id,logo_url,signature_url",
         )
         .eq("id", membership.institute_id)
         .single();
@@ -181,25 +179,21 @@ export default function InstituteProfileScreen() {
       const { data: bucket, error: bucketError } =
         await supabase.storage.getBucket(BUCKET);
 
-      const isPublic = !bucketError && bucket
-        ? bucket.public
-        : bucketIsPublic;
+      const isPublic = !bucketError && bucket ? bucket.public : bucketIsPublic;
 
       setBucketIsPublic(isPublic);
 
-      const [logoUrl, signatureUrl] = await Promise.all([
+      const [logoUrl, stampUrl] = await Promise.all([
         makeDisplayUrl(profile.logo_url, isPublic),
         makeDisplayUrl(profile.signature_url, isPublic),
       ]);
 
       setLogoDisplayUrl(logoUrl);
-      setSignatureDisplayUrl(signatureUrl);
+      setStampDisplayUrl(stampUrl);
 
       const { data: rows, error: numbersError } = await supabase
         .from("institute_document_numbers")
-        .select(
-          "id,institute_id,label,phone,show_on_documents,is_owner_number"
-        )
+        .select("id,institute_id,label,phone,show_on_documents,is_owner_number")
         .eq("institute_id", profile.id)
         .order("created_at", { ascending: true });
 
@@ -209,7 +203,7 @@ export default function InstituteProfileScreen() {
     } catch (error: unknown) {
       Alert.alert(
         "Unable to load profile",
-        error instanceof Error ? error.message : "Please try again."
+        error instanceof Error ? error.message : "Please try again.",
       );
     } finally {
       setLoading(false);
@@ -228,10 +222,7 @@ export default function InstituteProfileScreen() {
       return;
     }
 
-    if (
-      email.trim() &&
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
-    ) {
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       Alert.alert("Invalid email", "Enter a valid email address.");
       return;
     }
@@ -259,7 +250,7 @@ export default function InstituteProfileScreen() {
     } catch (error: unknown) {
       Alert.alert(
         "Save failed",
-        error instanceof Error ? error.message : "Please try again."
+        error instanceof Error ? error.message : "Please try again.",
       );
     } finally {
       setSaving(false);
@@ -269,13 +260,12 @@ export default function InstituteProfileScreen() {
   async function uploadImage(kind: ImageKind) {
     if (!institute) return;
 
-    const permission =
-      await ImagePicker.requestMediaLibraryPermissionsAsync();
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
 
     if (!permission.granted) {
       Alert.alert(
         "Permission required",
-        "Allow photo access to select an image."
+        "Allow photo access to select an image.",
       );
       return;
     }
@@ -283,7 +273,7 @@ export default function InstituteProfileScreen() {
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ["images"],
       allowsEditing: true,
-      aspect: kind === "logo" ? [1, 1] : [3, 1],
+      aspect: [1, 1],
       quality: 0.85,
     });
 
@@ -308,8 +298,6 @@ export default function InstituteProfileScreen() {
 
     setUploading(kind);
 
-    let uploadedPath: string | null = null;
-
     try {
       // Use Expo FileSystem's File API instead of fetch(uri).blob().
       // arrayBuffer() reads the selected local file directly.
@@ -326,8 +314,9 @@ export default function InstituteProfileScreen() {
 
       const path = `${institute.id}/${kind}-${Date.now()}.${extension}`;
 
-      const { data: uploaded, error: uploadError } =
-        await supabase.storage.from(BUCKET).upload(path, bytes, {
+      const { data: uploaded, error: uploadError } = await supabase.storage
+        .from(BUCKET)
+        .upload(path, bytes, {
           contentType:
             asset.mimeType ??
             (extension === "png"
@@ -339,7 +328,6 @@ export default function InstituteProfileScreen() {
         });
 
       if (uploadError) throw uploadError;
-      uploadedPath = uploaded.path;
 
       // Verify the object exists at the returned storage path.
       const { data: fileList, error: listError } = await supabase.storage
@@ -355,7 +343,7 @@ export default function InstituteProfileScreen() {
 
       if (!exists) {
         throw new Error(
-          "Upload completed, but the file was not found at the expected path."
+          "Upload completed, but the file was not found at the expected path.",
         );
       }
 
@@ -386,27 +374,24 @@ export default function InstituteProfileScreen() {
 
       if (updateError) throw updateError;
 
-      const displayUrl = await makeDisplayUrl(
-        storedValue,
-        bucketIsPublic
-      );
+      const displayUrl = await makeDisplayUrl(storedValue, bucketIsPublic);
 
       if (kind === "logo") {
         setLogoDisplayUrl(displayUrl);
       } else {
-        setSignatureDisplayUrl(displayUrl);
+        setStampDisplayUrl(displayUrl);
       }
 
       await load();
 
       Alert.alert(
-        kind === "logo" ? "Logo updated" : "Signature updated",
-        "Your image has been uploaded and saved."
+        kind === "logo" ? "Logo updated" : "Institute stamp updated",
+        "Your square image has been uploaded and saved.",
       );
     } catch (error: unknown) {
       Alert.alert(
-        kind === "logo" ? "Logo upload failed" : "Signature upload failed",
-        error instanceof Error ? error.message : "Please try again."
+        kind === "logo" ? "Logo upload failed" : "Stamp upload failed",
+        error instanceof Error ? error.message : "Please try again.",
       );
     } finally {
       setUploading(null);
@@ -452,17 +437,14 @@ export default function InstituteProfileScreen() {
     } catch (error: unknown) {
       Alert.alert(
         "Could not add number",
-        error instanceof Error ? error.message : "Please try again."
+        error instanceof Error ? error.message : "Please try again.",
       );
     } finally {
       setNumberSaving(false);
     }
   }
 
-  async function toggleDocumentNumber(
-    item: DocumentNumber,
-    enabled: boolean
-  ) {
+  async function toggleDocumentNumber(item: DocumentNumber, enabled: boolean) {
     if (!institute) return;
 
     const { error } = await supabase
@@ -480,8 +462,8 @@ export default function InstituteProfileScreen() {
       previous.map((number) =>
         number.id === item.id
           ? { ...number, show_on_documents: enabled }
-          : number
-      )
+          : number,
+      ),
     );
   }
 
@@ -511,7 +493,7 @@ export default function InstituteProfileScreen() {
           }
 
           setNumbers((previous) =>
-            previous.filter((number) => number.id !== item.id)
+            previous.filter((number) => number.id !== item.id),
           );
         },
       },
@@ -566,9 +548,7 @@ export default function InstituteProfileScreen() {
             )}
 
             <View style={{ flex: 1 }}>
-              <Text style={styles.logoTitle}>
-                {name || "Your institute"}
-              </Text>
+              <Text style={styles.logoTitle}>{name || "Your institute"}</Text>
               <Text style={styles.helpText}>
                 {uploading === "logo"
                   ? "Uploading logo..."
@@ -584,7 +564,11 @@ export default function InstituteProfileScreen() {
           </TouchableOpacity>
 
           <Card title="BASIC DETAILS">
-            <Field label="Institute name *" value={name} onChangeText={setName} />
+            <Field
+              label="Institute name *"
+              value={name}
+              onChangeText={setName}
+            />
             <Field
               label="Slogan (optional)"
               value={slogan}
@@ -600,9 +584,7 @@ export default function InstituteProfileScreen() {
               <Text style={styles.infoIcon}>☎</Text>
               <View style={{ flex: 1 }}>
                 <Text style={styles.infoTitle}>Owner's number</Text>
-                <Text style={styles.helpText}>
-                  {phone || "Not provided"}
-                </Text>
+                <Text style={styles.helpText}>{phone || "Not provided"}</Text>
               </View>
             </View>
 
@@ -627,38 +609,44 @@ export default function InstituteProfileScreen() {
           </Card>
 
           <Card title="PAYMENTS">
-            <Field label="UPI ID (optional)" value={upi} onChangeText={setUpi} />
+            <Field
+              label="UPI ID (optional)"
+              value={upi}
+              onChangeText={setUpi}
+            />
             <Text style={styles.helpText}>
               Shared in WhatsApp fee reminders so students can pay you directly.
             </Text>
           </Card>
 
-          <Card title="SIGNATURE">
+          <Card title="INSTITUTE STAMP">
             <Text style={styles.helpText}>
-              Printed above "Authorised signatory" on receipts and reports.
+              Square stamp printed on official receipts, vouchers, and reports.
             </Text>
 
-            <View style={styles.signatureBox}>
-              {signatureDisplayUrl ? (
+            <View style={styles.stampBox}>
+              {stampDisplayUrl ? (
                 <Image
-                  source={{ uri: signatureDisplayUrl }}
-                  style={styles.signatureImage}
+                  source={{ uri: stampDisplayUrl }}
+                  style={styles.stampImage}
                   resizeMode="contain"
                 />
               ) : (
-                <Text style={styles.helpText}>No signature yet</Text>
+                <Text style={styles.helpText}>No stamp yet</Text>
               )}
             </View>
 
             <TouchableOpacity
               style={styles.outlineButton}
-              onPress={() => void uploadImage("signature")}
+              onPress={() => void uploadImage("stamp")}
               disabled={uploading !== null}
             >
-              {uploading === "signature" ? (
+              {uploading === "stamp" ? (
                 <ActivityIndicator color={NAVY} />
               ) : (
-                <Text style={styles.outlineButtonText}>Upload signature</Text>
+                <Text style={styles.outlineButtonText}>
+                  Upload institute stamp
+                </Text>
               )}
             </TouchableOpacity>
           </Card>
@@ -836,9 +824,7 @@ function Field({
         value={value}
         onChangeText={onChangeText}
         keyboardType={keyboardType ?? "default"}
-        autoCapitalize={
-          keyboardType === "email-address" ? "none" : "sentences"
-        }
+        autoCapitalize={keyboardType === "email-address" ? "none" : "sentences"}
         placeholder={label}
         placeholderTextColor="#9CA3AF"
         returnKeyType="next"
@@ -925,17 +911,21 @@ const styles = StyleSheet.create({
   },
   infoIcon: { color: "#536D84", fontSize: 22, width: 26 },
   infoTitle: { color: NAVY, fontSize: 16, fontWeight: "800" },
-  signatureBox: {
-    height: 105,
+  stampBox: {
+    width: 136,
+    height: 136,
+    alignSelf: "center",
     marginTop: 15,
     marginBottom: 12,
     borderWidth: 1,
     borderColor: "#E6EBF0",
-    borderRadius: 13,
+    borderRadius: 16,
+    backgroundColor: "#FAFBFD",
     alignItems: "center",
     justifyContent: "center",
+    padding: 8,
   },
-  signatureImage: { width: "90%", height: 90 },
+  stampImage: { width: "100%", height: "100%" },
   outlineButton: {
     minHeight: 48,
     borderWidth: 1.5,

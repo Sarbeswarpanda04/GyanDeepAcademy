@@ -19,8 +19,8 @@ import {
 import { Feather } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import ViewShot from "react-native-view-shot";
-import * as Sharing from 'expo-sharing';
-import { Share } from 'react-native';
+import * as Sharing from "expo-sharing";
+import { Share } from "react-native";
 import { useFocusEffect } from "expo-router";
 
 import { supabase } from "../lib/supabase";
@@ -56,6 +56,13 @@ type Student = {
   class_id: string;
   admission_date: string;
   status: string;
+};
+
+type ClassItem = {
+  id: string;
+  name?: string | null;
+  class_name?: string | null;
+  title?: string | null;
 };
 
 type FeeSetting = {
@@ -151,6 +158,14 @@ function addBillingMonths(date: Date, months: number) {
   );
 }
 
+function monthlyPeriodLabel(start: Date, end: Date) {
+  const mid = new Date((start.getTime() + end.getTime()) / 2);
+  return mid.toLocaleDateString("en-IN", {
+    month: "long",
+    year: "numeric",
+  });
+}
+
 /**
  * Generates fee periods using billing_day and admission_date.
  * Payments are matched to exact period start/end dates.
@@ -212,10 +227,7 @@ function getBillingPeriods(
       dueDate: dateOnly(due),
       label:
         interval === 1
-          ? due.toLocaleDateString("en-IN", {
-              month: "long",
-              year: "numeric",
-            })
+          ? monthlyPeriodLabel(periodStart, due)
           : `${formatDate(dateOnly(periodStart))} – ${formatDate(
               dateOnly(due),
             )}`,
@@ -234,10 +246,7 @@ function getBillingPeriods(
       dueDate: dateOnly(due),
       label:
         interval === 1
-          ? due.toLocaleDateString("en-IN", {
-              month: "long",
-              year: "numeric",
-            })
+          ? monthlyPeriodLabel(periodStart, due)
           : `${formatDate(dateOnly(periodStart))} – ${formatDate(
               dateOnly(due),
             )}`,
@@ -316,6 +325,7 @@ export default function FeesScreen() {
 
   const [rows, setRows] = useState<FeeRow[]>([]);
   const [students, setStudents] = useState<Student[]>([]);
+  const [classes, setClasses] = useState<ClassItem[]>([]);
   const [fees, setFees] = useState<FeeSetting[]>([]);
   const [history, setHistory] = useState<Payment[]>([]);
 
@@ -390,6 +400,7 @@ export default function FeesScreen() {
         { data: feeData, error: feeError },
         { data: paymentData, error: paymentError },
         { data: instituteData },
+        { data: classData },
       ] = await Promise.all([
         supabase
           .from("institute_students")
@@ -417,6 +428,10 @@ export default function FeesScreen() {
           .select("*")
           .eq("id", activeInstituteId)
           .maybeSingle(),
+        supabase
+          .from("institute_classes")
+          .select("*")
+          .eq("institute_id", activeInstituteId),
       ]);
 
       if (studentError) throw studentError;
@@ -428,11 +443,11 @@ export default function FeesScreen() {
       const paymentList = (paymentData ?? []) as Payment[];
 
       setStudents(studentList);
+      setClasses((classData ?? []) as ClassItem[]);
       setFees(feeList);
       setHistory(paymentList);
 
       if (instituteData?.name) setInstituteName(instituteData.name);
-      // Supports common logo column names without requiring a specific schema name.
       const logoCandidate = [
         instituteData?.logo_url,
         instituteData?.logo_path,
@@ -521,13 +536,22 @@ export default function FeesScreen() {
     setRefreshing(false);
   };
 
+  const classNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    classes.forEach((c) => {
+      const label = (c.name ?? c.class_name ?? c.title ?? "").trim();
+      if (label) map.set(c.id, label);
+    });
+    return map;
+  }, [classes]);
+
   const classOptions = useMemo(() => {
-    const ids = [...new Set(students.map((s) => s.class_id))];
-    return ids.map((id, index) => ({
+    const ids = [...new Set(students.map((s) => s.class_id).filter(Boolean))];
+    return ids.map((id) => ({
       id,
-      label: `Class ${index + 1}`,
+      label: classNameById.get(id) || "Unassigned",
     }));
-  }, [students]);
+  }, [students, classNameById]);
 
   const filteredRows = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -548,8 +572,6 @@ export default function FeesScreen() {
   }, [rows, search, statusFilter, classFilter]);
 
   const totals = useMemo(() => {
-    // Use each student's latest due/current period only to avoid summing
-    // all historical periods into the headline summary.
     const latestByFee = new Map<string, FeeRow>();
 
     for (const row of rows) {
@@ -601,6 +623,86 @@ export default function FeesScreen() {
     setNotes("");
     setShowStudentSheet(false);
     setShowPayment(true);
+  };
+
+  const openHistoryReceipt = (payment: Payment) => {
+    const student: Student = students.find(
+      (s) => s.id === payment.student_id,
+    ) ?? {
+      id: payment.student_id,
+      full_name: "Student",
+      roll_number: "—",
+      father_name: null,
+      phone: null,
+      class_id: "",
+      admission_date: payment.billing_period_start,
+      status: "active",
+    };
+
+    const matchingRow = rows.find(
+      (r) =>
+        r.fee.id === payment.student_fee_id &&
+        r.period.start === payment.billing_period_start &&
+        r.period.end === payment.billing_period_end,
+    );
+
+    const feeSetting: FeeSetting = fees.find(
+      (f) => f.id === payment.student_fee_id,
+    ) ?? {
+      id: payment.student_fee_id,
+      institute_id: payment.institute_id,
+      student_id: payment.student_id,
+      fee_frequency: "monthly",
+      fee_amount: Number(payment.amount_due),
+      billing_day: null,
+    };
+
+    const fallbackLabel =
+      feeSetting.fee_frequency === "one_time"
+        ? "One-time fee"
+        : feeSetting.fee_frequency === "monthly"
+          ? monthlyPeriodLabel(
+              parseDate(payment.billing_period_start),
+              parseDate(payment.billing_period_end),
+            )
+          : `${formatDate(payment.billing_period_start)} – ${formatDate(
+              payment.billing_period_end,
+            )}`;
+
+    const totalPaidForPeriod = history
+      .filter(
+        (p) =>
+          p.student_fee_id === payment.student_fee_id &&
+          p.billing_period_start === payment.billing_period_start &&
+          p.billing_period_end === payment.billing_period_end,
+      )
+      .reduce((sum, p) => sum + Number(p.amount_paid || 0), 0);
+
+    const amountDue = Number(payment.amount_due ?? feeSetting.fee_amount);
+    const balance = Math.max(0, amountDue - totalPaidForPeriod);
+
+    const row: FeeRow = matchingRow ?? {
+      student,
+      fee: feeSetting,
+      period: {
+        start: payment.billing_period_start,
+        end: payment.billing_period_end,
+        dueDate: payment.billing_period_end,
+        label: fallbackLabel,
+      },
+      paid: totalPaidForPeriod,
+      balance,
+      amountDue,
+      status: balance <= 0.009 ? "Paid" : "Unpaid",
+      payments: [payment],
+    };
+
+    setLastReceipt({
+      student,
+      row,
+      payment,
+    });
+    setShowReceipt(true);
   };
 
   const openEdit = (row: FeeRow) => {
@@ -666,10 +768,6 @@ export default function FeesScreen() {
 
     setSaving(true);
     try {
-      // Only fee_amount exists in the current schema. Discount and custom
-      // due-date persistence require dedicated invoice columns/tables.
-      // Save the final adjusted fee amount, but do not claim that the
-      // discount breakdown or override date has been persisted.
       const { error } = await supabase
         .from("institute_student_fees")
         .update({ fee_amount: Math.round(finalAmount * 100) / 100 })
@@ -730,7 +828,6 @@ export default function FeesScreen() {
       return;
     }
 
-    // Validate both the date format and the actual calendar date.
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       showAppAlert(
         "Invalid date",
@@ -749,7 +846,6 @@ export default function FeesScreen() {
     setSaving(true);
 
     try {
-      // Load the current fee amount and other payments for this exact period.
       const { data: feeRecord, error: feeError } = await supabase
         .from("institute_student_fees")
         .select("fee_amount")
@@ -850,9 +946,6 @@ export default function FeesScreen() {
     setSaving(true);
 
     try {
-      // Request the deleted row back. Supabase can return no error when RLS
-      // blocks a DELETE or when the filters match no row, so checking only
-      // `error` can incorrectly show a success message.
       const { data: deletedRows, error: deleteError } = await supabase
         .from("institute_fee_payments")
         .delete()
@@ -939,7 +1032,6 @@ export default function FeesScreen() {
         );
       }
 
-      // Allocate the number on the database so concurrent payments cannot collide.
       const { data: generatedReceiptNumber, error: receiptNumberError } =
         await supabase.rpc("next_fee_receipt_number");
       if (receiptNumberError) throw receiptNumberError;
@@ -1018,7 +1110,6 @@ export default function FeesScreen() {
       return;
     }
 
-    // Indian mobile numbers are stored as 10 digits; add India's country code.
     const internationalPhone = phone.length === 10 ? `91${phone}` : phone;
 
     const url = `https://wa.me/${internationalPhone}?text=${encodeURIComponent(message)}`;
@@ -1053,18 +1144,19 @@ export default function FeesScreen() {
   const buildReceiptMessage = () => {
     if (!lastReceipt) return "";
     const { student, row, payment } = lastReceipt;
+    const className = classNameById.get(student.class_id) || "—";
+
     return (
-      `${instituteName}\n` +
+      `*${instituteName}*\n` +
       `FEE PAYMENT RECEIPT\n\n` +
       `Receipt No.: ${payment.receipt_number || "—"}\n` +
-      `Student: ${student.full_name}\n` +
+      `Student Name: ${student.full_name}\n` +
+      `Class: ${className}\n` +
       `Roll No.: ${student.roll_number}\n` +
-      `Period: ${row.period.label}\n` +
-      `Payment date: ${formatDate(payment.payment_date)}\n` +
-      `Payment mode: ${payment.payment_method.replace(/_/g, " ")}\n` +
-      `Amount received: ${money(Number(payment.amount_paid))}\n` +
-      `Total fee: ${money(row.amountDue)}\n` +
-      `Balance after payment: ${money(row.balance)}\n\n` +
+      `Fee Month: ${row.period.label}\n` +
+      `Paid Amount: ${money(Number(payment.amount_paid))}\n` +
+      `Due Amount: ${money(row.balance)}\n` +
+      `Date: ${formatDate(payment.payment_date)}\n\n` +
       `Thank you.`
     );
   };
@@ -1074,7 +1166,6 @@ export default function FeesScreen() {
     if (!capturedUri) {
       throw new Error("Could not create the receipt image. Please try again.");
     }
-    // react-native-share expects a local file URI for image sharing.
     return capturedUri.startsWith("file://") ||
       capturedUri.startsWith("content://")
       ? capturedUri
@@ -1094,86 +1185,79 @@ export default function FeesScreen() {
     return "";
   };
 
+  const shareReceipt = async () => {
+    if (!lastReceipt) return;
 
-  // Right button: open Android's native share sheet with the receipt PNG and text.
-  // The user can choose WhatsApp, Files, Drive, Bluetooth, or another available app.
-  // Share the receipt image through WhatsApp.
+    const internationalPhone = getInternationalWhatsAppNumber();
 
-const shareReceipt = async () => {
-  if (!lastReceipt) return;
-
-  const internationalPhone = getInternationalWhatsAppNumber();
-
-  if (!internationalPhone) {
-    showAppAlert(
-      "Invalid WhatsApp number",
-      "Enter a valid 10-digit Indian mobile number, optionally prefixed with +91.",
-      "warning",
-    );
-    return;
-  }
-
-  try {
-    const imageUri = await captureReceiptImage();
-    const message = buildReceiptMessage();
-
-    // Share the receipt image using Expo's supported sharing API.
-    if (await Sharing.isAvailableAsync()) {
-      await Sharing.shareAsync(imageUri, {
-        mimeType: "image/png",
-        dialogTitle: "Share fee receipt",
-        UTI: "public.png",
-      });
-    } else {
-      await Share.share({ message });
+    if (!internationalPhone) {
+      showAppAlert(
+        "Invalid WhatsApp number",
+        "Enter a valid 10-digit Indian mobile number, optionally prefixed with +91.",
+        "warning",
+      );
+      return;
     }
-  } catch (error: unknown) {
-    const message =
-      error instanceof Error ? error.message : String(error);
 
-    if (/cancel|dismiss/i.test(message)) return;
+    try {
+      const imageUri = await captureReceiptImage();
+      const message = buildReceiptMessage();
 
-    console.error("Receipt sharing failed:", error);
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(imageUri, {
+          mimeType: "image/png",
+          dialogTitle: "Share fee receipt",
+          UTI: "public.png",
+        });
+      } else {
+        await Share.share({ message });
+      }
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error ? error.message : String(error);
 
-    showAppAlert(
-      "Unable to share receipt",
-      message || "Please try again.",
-      "error",
-    );
-  }
-};
+      if (/cancel|dismiss/i.test(message)) return;
 
-const shareReceiptText = async () => {
-  if (!lastReceipt) return;
+      console.error("Receipt sharing failed:", error);
 
-  try {
-    const imageUri = await captureReceiptImage();
-
-    if (await Sharing.isAvailableAsync()) {
-      await Sharing.shareAsync(imageUri, {
-        mimeType: "image/png",
-        dialogTitle: "Share or save fee receipt",
-        UTI: "public.png",
-      });
-    } else {
-      await Share.share({ message: buildReceiptMessage() });
+      showAppAlert(
+        "Unable to share receipt",
+        message || "Please try again.",
+        "error",
+      );
     }
-  } catch (error: unknown) {
-    const message =
-      error instanceof Error ? error.message : String(error);
+  };
 
-    if (/cancel|dismiss/i.test(message)) return;
+  const shareReceiptText = async () => {
+    if (!lastReceipt) return;
 
-    console.error("Receipt sharing failed:", error);
+    try {
+      const imageUri = await captureReceiptImage();
 
-    showAppAlert(
-      "Unable to share or save receipt",
-      message || "Please try again.",
-      "error",
-    );
-  }
-};
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(imageUri, {
+          mimeType: "image/png",
+          dialogTitle: "Share or save fee receipt",
+          UTI: "public.png",
+        });
+      } else {
+        await Share.share({ message: buildReceiptMessage() });
+      }
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error ? error.message : String(error);
 
+      if (/cancel|dismiss/i.test(message)) return;
+
+      console.error("Receipt sharing failed:", error);
+
+      showAppAlert(
+        "Unable to share or save receipt",
+        message || "Please try again.",
+        "error",
+      );
+    }
+  };
 
   const renderSummary = (
     title: string,
@@ -1193,12 +1277,13 @@ const shareReceiptText = async () => {
   const renderFeeRow = ({ item }: { item: FeeRow }) => {
     const color =
       item.status === "Paid" ? GREEN : item.status === "Unpaid" ? RED : AMBER;
+    const studentClass = classNameById.get(item.student.class_id);
 
     return (
       <TouchableOpacity
         activeOpacity={0.85}
         onPress={() => openStudent(item.student)}
-        style={styles.studentCard}
+        style={[styles.studentCard, { borderLeftColor: color }]}
       >
         <View style={styles.studentTop}>
           <View style={styles.avatar}>
@@ -1211,34 +1296,49 @@ const shareReceiptText = async () => {
             <Text style={styles.studentName} numberOfLines={1}>
               {item.student.full_name}
             </Text>
-            <Text style={styles.studentMeta}>
-              Roll No. {item.student.roll_number}
-            </Text>
-            <Text style={styles.studentMeta}>
+            <View style={styles.studentTagRow}>
+              {studentClass ? (
+                <View style={styles.classBadgePill}>
+                  <Text style={styles.classBadgeText}>{studentClass}</Text>
+                </View>
+              ) : null}
+              <Text style={styles.studentMeta}>
+                Roll #{item.student.roll_number}
+              </Text>
+            </View>
+            <Text style={styles.studentDueSub}>
               {frequencyLabel(item.fee.fee_frequency)} · Due{" "}
               {formatDate(item.period.dueDate)}
             </Text>
           </View>
 
           <View style={[styles.statusBadge, { backgroundColor: `${color}15` }]}>
+            <View style={[styles.statusDot, { backgroundColor: color }]} />
             <Text style={[styles.statusText, { color }]}>{item.status}</Text>
           </View>
         </View>
 
         <View style={styles.amountGrid}>
           <View style={styles.amountCell}>
-            <Text style={styles.amountLabel}>Fee</Text>
+            <Text style={styles.amountLabel}>TOTAL FEE</Text>
             <Text style={styles.amountValue}>{money(item.amountDue)}</Text>
           </View>
+          <View style={styles.amountCellDivider} />
           <View style={styles.amountCell}>
-            <Text style={styles.amountLabel}>Paid</Text>
+            <Text style={styles.amountLabel}>PAID</Text>
             <Text style={[styles.amountValue, { color: GREEN }]}>
               {money(item.paid)}
             </Text>
           </View>
+          <View style={styles.amountCellDivider} />
           <View style={styles.amountCell}>
-            <Text style={styles.amountLabel}>Pending</Text>
-            <Text style={[styles.amountValue, { color: RED }]}>
+            <Text style={styles.amountLabel}>PENDING</Text>
+            <Text
+              style={[
+                styles.amountValue,
+                { color: item.balance > 0 ? RED : MUTED },
+              ]}
+            >
               {money(item.balance)}
             </Text>
           </View>
@@ -1246,7 +1346,7 @@ const shareReceiptText = async () => {
 
         <View style={styles.cardBottom}>
           <View style={styles.periodPill}>
-            <Feather name="calendar" size={13} color={MUTED} />
+            <Feather name="calendar" size={13} color={PURPLE} />
             <Text style={styles.periodText} numberOfLines={1}>
               {item.period.label}
             </Text>
@@ -1257,18 +1357,31 @@ const shareReceiptText = async () => {
               style={styles.collectButton}
               onPress={() => openPayment(item)}
             >
-              <Feather name="plus-circle" size={15} color={WHITE} />
-              <Text style={styles.collectButtonText}>Collect</Text>
+              <Feather name="plus-circle" size={14} color={WHITE} />
+              <Text style={styles.collectButtonText}>Collect Fee</Text>
             </TouchableOpacity>
           ) : (
-            <View style={styles.paidLabel}>
+            <View
+              style={[
+                styles.paidLabel,
+                {
+                  backgroundColor:
+                    item.balance <= 0 ? "#EBF9F1" : "#FEF7EC",
+                },
+              ]}
+            >
               <Feather
                 name={item.balance <= 0 ? "check-circle" : "clock"}
-                size={15}
-                color={item.balance <= 0 ? GREEN : MUTED}
+                size={13}
+                color={item.balance <= 0 ? GREEN : AMBER}
               />
-              <Text style={styles.paidLabelText}>
-                {item.balance <= 0 ? "Fully paid" : "Upcoming"}
+              <Text
+                style={[
+                  styles.paidLabelText,
+                  { color: item.balance <= 0 ? GREEN : AMBER },
+                ]}
+              >
+                {item.balance <= 0 ? "Fully Paid" : "Upcoming"}
               </Text>
             </View>
           )}
@@ -1279,9 +1392,9 @@ const shareReceiptText = async () => {
             style={styles.reminderButton}
             onPress={() => sendReminder(item)}
           >
-            <Feather name="message-circle" size={16} color={GREEN} />
+            <Feather name="message-circle" size={15} color={GREEN} />
             <Text style={styles.reminderButtonText}>
-              Send WhatsApp reminder
+              Send WhatsApp Reminder
             </Text>
           </TouchableOpacity>
         ) : null}
@@ -1291,39 +1404,89 @@ const shareReceiptText = async () => {
 
   const renderHistory = ({ item }: { item: Payment }) => {
     const student = students.find((s) => s.id === item.student_id);
+    const studentClass = student?.class_id
+      ? classNameById.get(student.class_id)
+      : undefined;
+    const methodLabel = item.payment_method
+      .replace(/_/g, " ")
+      .toUpperCase();
 
     return (
       <View style={styles.historyCard}>
-        <View style={styles.historyIcon}>
-          <Feather name="check" size={18} color={GREEN} />
+        <View style={styles.historyTopRow}>
+          <View style={styles.historyIcon}>
+            <Feather name="check-circle" size={19} color={GREEN} />
+          </View>
+
+          <View style={styles.historyInfo}>
+            <Text style={styles.studentName} numberOfLines={1}>
+              {student?.full_name ?? "Student"}
+            </Text>
+            <View style={styles.historyMetaBadges}>
+              {studentClass ? (
+                <View style={styles.classBadgePill}>
+                  <Text style={styles.classBadgeText}>{studentClass}</Text>
+                </View>
+              ) : null}
+              {student?.roll_number ? (
+                <Text style={styles.studentMeta}>
+                  Roll #{student.roll_number}
+                </Text>
+              ) : null}
+            </View>
+          </View>
+
+          <View style={styles.historyAmountBox}>
+            <Text style={styles.historyAmount}>
+              +{money(Number(item.amount_paid))}
+            </Text>
+            <View style={styles.methodPillBadge}>
+              <Text style={styles.methodPillText}>{methodLabel}</Text>
+            </View>
+          </View>
         </View>
-        <View style={styles.historyInfo}>
-          <Text style={styles.studentName} numberOfLines={1}>
-            {student?.full_name ?? "Student"}
-          </Text>
-          <Text style={styles.studentMeta}>
-            {formatDate(item.payment_date)} ·{" "}
-            {item.payment_method.replace(/_/g, " ")}
-          </Text>
-          <Text style={styles.receiptText}>
-            Receipt: {item.receipt_number || item.id.slice(0, 8).toUpperCase()}
-          </Text>
-          <Text style={styles.studentMeta}>
-            Period: {formatDate(item.billing_period_start)} –{" "}
+
+        <View style={styles.historyDetailsStrip}>
+          <View style={styles.historyDetailItem}>
+            <Feather name="hash" size={12} color={PURPLE} />
+            <Text style={styles.receiptNumberBadgeText}>
+              {item.receipt_number || item.id.slice(0, 8).toUpperCase()}
+            </Text>
+          </View>
+
+          <View style={styles.historyDetailItem}>
+            <Feather name="calendar" size={12} color={MUTED} />
+            <Text style={styles.historyDetailText}>
+              Paid {formatDate(item.payment_date)}
+            </Text>
+          </View>
+        </View>
+
+        <View style={styles.historyPeriodLine}>
+          <Feather name="clock" size={12} color={MUTED} />
+          <Text style={styles.historyPeriodText} numberOfLines={1}>
+            Billing Period: {formatDate(item.billing_period_start)} –{" "}
             {formatDate(item.billing_period_end)}
           </Text>
         </View>
-        <View style={styles.historyRight}>
-          <Text style={styles.historyAmount}>
-            +{money(Number(item.amount_paid))}
-          </Text>
+
+        <View style={styles.historyActionBar}>
+          <TouchableOpacity
+            style={styles.receiptActionButton}
+            onPress={() => openHistoryReceipt(item)}
+            activeOpacity={0.8}
+          >
+            <Feather name="file-text" size={14} color={WHITE} />
+            <Text style={styles.receiptActionText}>Receipt</Text>
+          </TouchableOpacity>
 
           {canCollect && (
-            <View style={styles.transactionActions}>
+            <View style={styles.historySecondaryActions}>
               <TouchableOpacity
                 style={styles.transactionEditButton}
                 onPress={() => openEditTransaction(item)}
                 disabled={saving}
+                activeOpacity={0.8}
               >
                 <Feather name="edit-2" size={13} color={NAVY} />
                 <Text style={styles.transactionEditText}>Edit</Text>
@@ -1333,6 +1496,7 @@ const shareReceiptText = async () => {
                 style={styles.transactionDeleteButton}
                 onPress={() => deleteTransaction(item)}
                 disabled={saving}
+                activeOpacity={0.8}
               >
                 <Feather name="trash-2" size={13} color={RED} />
                 <Text style={styles.transactionDeleteText}>Delete</Text>
@@ -1573,9 +1737,10 @@ const shareReceiptText = async () => {
           </>
         ) : (
           <>
-            <Text style={styles.sectionHeading}>
-              Recorded payments ({history.length})
-            </Text>
+            <View style={styles.listHeadingRow}>
+              <Text style={styles.sectionHeading}>Recorded payments</Text>
+              <Text style={styles.countText}>{history.length} receipts</Text>
+            </View>
             {loading ? (
               <ActivityIndicator size="large" color={NAVY} />
             ) : history.length === 0 ? (
@@ -1630,6 +1795,10 @@ const shareReceiptText = async () => {
                   {selectedStudent?.full_name}
                 </Text>
                 <Text style={styles.modalSubtitle}>
+                  {selectedStudent?.class_id &&
+                  classNameById.get(selectedStudent.class_id)
+                    ? `${classNameById.get(selectedStudent.class_id)} · `
+                    : ""}
                   Roll No. {selectedStudent?.roll_number}
                 </Text>
                 <Text style={styles.studentMeta}>
@@ -2239,121 +2408,156 @@ const shareReceiptText = async () => {
           />
           <View style={styles.sheetCard}>
             <View style={styles.sheetHandle} />
-            <View style={styles.receiptImageViewport}>
-              <ViewShot
-                ref={receiptViewRef}
-                style={styles.receiptShot}
-                options={{ format: "png", quality: 1 }}
-              >
-                <View style={styles.receiptCard}>
-                  <View style={styles.receiptBrand}>
-                    <View style={styles.receiptLogo}>
-                      {instituteLogoUrl ? (
-                        <Image
-                          source={{ uri: instituteLogoUrl }}
-                          style={styles.receiptLogoImage}
-                          resizeMode="contain"
-                        />
-                      ) : (
-                        <Feather name="book-open" size={24} color={GOLD} />
-                      )}
-                    </View>
-                    <Text style={styles.receiptInstitute}>{instituteName}</Text>
-                    <Text style={styles.receiptSubtitle}>
-                      FEE PAYMENT RECEIPT
-                    </Text>
-                  </View>
 
-                  {lastReceipt && (
-                    <>
-                      <View style={styles.receiptSuccess}>
-                        <Feather name="check-circle" size={28} color={GREEN} />
-                        <Text style={styles.receiptSuccessText}>
-                          Payment recorded
-                        </Text>
-                      </View>
-
-                      <View style={styles.receiptAmountBox}>
-                        <Text style={styles.receiptAmountLabel}>
-                          Amount received
-                        </Text>
-                        <Text style={styles.receiptAmount}>
-                          {money(Number(lastReceipt.payment.amount_paid))}
-                        </Text>
-                      </View>
-
-                      <ReceiptLine
-                        label="Receipt number"
-                        value={lastReceipt.payment.receipt_number || "—"}
-                      />
-                      <ReceiptLine
-                        label="Student"
-                        value={lastReceipt.student.full_name}
-                      />
-                      <ReceiptLine
-                        label="Roll number"
-                        value={lastReceipt.student.roll_number}
-                      />
-                      <ReceiptLine
-                        label="Fee period"
-                        value={lastReceipt.row.period.label}
-                      />
-                      <ReceiptLine
-                        label="Payment date"
-                        value={formatDate(lastReceipt.payment.payment_date)}
-                      />
-                      <ReceiptLine
-                        label="Payment mode"
-                        value={lastReceipt.payment.payment_method.replace(
-                          /_/g,
-                          " ",
-                        )}
-                      />
-                      <ReceiptLine
-                        label="Total fee"
-                        value={money(lastReceipt.row.amountDue)}
-                      />
-                      <ReceiptLine
-                        label="Remaining balance"
-                        value={money(lastReceipt.row.balance)}
-                      />
-                    </>
-                  )}
-                </View>
-              </ViewShot>
-            </View>
-
-            <View style={styles.receiptActions}>
-              <TouchableOpacity
-                style={styles.primaryAction}
-                onPress={shareReceipt}
-              >
-                <Feather name="message-circle" size={16} color={WHITE} />
-                <Text style={styles.primaryActionText}>Share on WhatsApp</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.secondaryAction}
-                onPress={shareReceiptText}
-              >
-                <Feather name="share-2" size={16} color={NAVY} />
-                <Text style={styles.secondaryActionText}>
-                  Share / Save Image
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            <Text style={styles.noticeText}>
-              WhatsApp shares the receipt image and details to the student chat.
-              Share / Save Image opens Android’s native share sheet so you can
-              choose an app or save the PNG.
-            </Text>
-
-            <TouchableOpacity
-              style={styles.submitButton}
-              onPress={() => setShowReceipt(false)}
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ paddingBottom: 6 }}
             >
-              <Text style={styles.submitButtonText}>Done</Text>
-            </TouchableOpacity>
+              <View style={styles.receiptImageViewport}>
+                <ViewShot
+                  ref={receiptViewRef}
+                  style={styles.receiptShot}
+                  options={{ format: "png", quality: 1 }}
+                >
+                  <View style={styles.receiptCard}>
+                    <View style={styles.receiptTopAccent} />
+
+                    <View style={styles.receiptHeader}>
+                      <View style={styles.receiptLogo}>
+                        {instituteLogoUrl ? (
+                          <Image
+                            source={{ uri: instituteLogoUrl }}
+                            style={styles.receiptLogoImage}
+                            resizeMode="contain"
+                          />
+                        ) : (
+                          <Feather name="book-open" size={20} color={WHITE} />
+                        )}
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.receiptInstitute} numberOfLines={1}>
+                          {instituteName}
+                        </Text>
+                        <Text style={styles.receiptSubtitle}>
+                          FEE PAYMENT RECEIPT
+                        </Text>
+                      </View>
+                      <View style={styles.receiptPaidPill}>
+                        <Feather name="check-circle" size={12} color={GREEN} />
+                        <Text style={styles.receiptPaidPillText}>PAID</Text>
+                      </View>
+                    </View>
+
+                    {lastReceipt && (
+                      <>
+                        <View style={styles.receiptMetaStrip}>
+                          <Text style={styles.receiptMetaText}>
+                            Receipt:{" "}
+                            <Text style={styles.receiptMetaBold}>
+                              {lastReceipt.payment.receipt_number || "—"}
+                            </Text>
+                          </Text>
+                          <Text style={styles.receiptMetaText}>
+                            {formatDate(lastReceipt.payment.payment_date)}
+                          </Text>
+                        </View>
+
+                        <View style={styles.receiptDetailsBox}>
+                          <ReceiptLine
+                            label="Student Name"
+                            value={lastReceipt.student.full_name}
+                          />
+                          <ReceiptLine
+                            label="Class"
+                            value={
+                              classNameById.get(lastReceipt.student.class_id) ||
+                              "—"
+                            }
+                          />
+                          <ReceiptLine
+                            label="Roll No."
+                            value={lastReceipt.student.roll_number}
+                          />
+                          <ReceiptLine
+                            label="Fee Month"
+                            value={lastReceipt.row.period.label}
+                            isLast
+                          />
+                        </View>
+
+                        <View style={styles.receiptSummaryBox}>
+                          <View style={styles.receiptSummaryMain}>
+                            <View>
+                              <Text style={styles.receiptPaidLabel}>
+                                PAID AMOUNT
+                              </Text>
+                              <Text style={styles.receiptModeSub}>
+                                via{" "}
+                                {lastReceipt.payment.payment_method
+                                  .replace(/_/g, " ")
+                                  .toUpperCase()}
+                              </Text>
+                            </View>
+                            <Text style={styles.receiptPaidValue}>
+                              {money(Number(lastReceipt.payment.amount_paid))}
+                            </Text>
+                          </View>
+
+                          <View style={styles.receiptSummaryDivider} />
+
+                          <View style={styles.receiptDueRow}>
+                            <Text style={styles.receiptDueLabel}>
+                              Due Amount
+                            </Text>
+                            <Text
+                              style={[
+                                styles.receiptDueValue,
+                                {
+                                  color:
+                                    lastReceipt.row.balance > 0 ? RED : GREEN,
+                                },
+                              ]}
+                            >
+                              {money(lastReceipt.row.balance)}
+                            </Text>
+                          </View>
+                        </View>
+
+                        <Text style={styles.receiptStampFooter}>
+                          Computer-generated receipt · No signature required
+                        </Text>
+                      </>
+                    )}
+                  </View>
+                </ViewShot>
+              </View>
+
+              <View style={styles.receiptActions}>
+                <TouchableOpacity
+                  style={styles.primaryAction}
+                  onPress={shareReceipt}
+                >
+                  <Feather name="message-circle" size={16} color={WHITE} />
+                  <Text style={styles.primaryActionText}>Share on WhatsApp</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.secondaryAction}
+                  onPress={shareReceiptText}
+                >
+                  <Feather name="share-2" size={16} color={NAVY} />
+                  <Text style={styles.secondaryActionText}>
+                    Share / Save Image
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              <TouchableOpacity
+                style={styles.submitButton}
+                onPress={() => setShowReceipt(false)}
+              >
+                <Text style={styles.submitButtonText}>Done</Text>
+              </TouchableOpacity>
+            </ScrollView>
           </View>
         </View>
       </Modal>
@@ -2393,11 +2597,21 @@ function PaymentLine({
   );
 }
 
-function ReceiptLine({ label, value }: { label: string; value: string }) {
+function ReceiptLine({
+  label,
+  value,
+  isLast = false,
+}: {
+  label: string;
+  value: string;
+  isLast?: boolean;
+}) {
   return (
-    <View style={styles.receiptLine}>
+    <View style={[styles.receiptLine, isLast && { borderBottomWidth: 0 }]}>
       <Text style={styles.receiptLineLabel}>{label}</Text>
-      <Text style={styles.receiptLineValue}>{value}</Text>
+      <Text style={styles.receiptLineValue} numberOfLines={1}>
+        {value}
+      </Text>
     </View>
   );
 }
@@ -2583,7 +2797,7 @@ const styles = StyleSheet.create({
     marginTop: 3,
     marginBottom: 12,
   },
-  countText: { color: MUTED, fontSize: 11 },
+  countText: { color: MUTED, fontSize: 11, fontWeight: "600" },
 
   studentCard: {
     backgroundColor: WHITE,
@@ -2592,43 +2806,87 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     borderWidth: 1,
     borderColor: BORDER,
+    borderLeftWidth: 4,
     elevation: 2,
     shadowColor: NAVY,
     shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.04,
-    shadowRadius: 7,
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
   },
   studentTop: { flexDirection: "row", alignItems: "center", gap: 11 },
   avatar: {
     width: 46,
     height: 46,
-    borderRadius: 16,
-    backgroundColor: "#E9EEF8",
+    borderRadius: 15,
+    backgroundColor: "#F0E9FF",
+    borderWidth: 1,
+    borderColor: "#E1D5FC",
     alignItems: "center",
     justifyContent: "center",
   },
-  avatarText: { color: NAVY, fontSize: 18, fontWeight: "800" },
+  avatarText: { color: PURPLE, fontSize: 18, fontWeight: "900" },
   studentInfo: { flex: 1, minWidth: 0 },
-  studentName: { fontSize: 14, fontWeight: "800", color: NAVY },
-  studentMeta: { fontSize: 11, color: MUTED, marginTop: 4 },
+  studentName: { fontSize: 15, fontWeight: "800", color: NAVY },
+  studentTagRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: 4,
+  },
+  classBadgePill: {
+    backgroundColor: "#F3EDFF",
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  classBadgeText: {
+    color: PURPLE,
+    fontSize: 10,
+    fontWeight: "800",
+  },
+  studentMeta: { fontSize: 11, color: MUTED, fontWeight: "600" },
+  studentDueSub: { fontSize: 11, color: MUTED, marginTop: 3 },
   statusBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
     paddingHorizontal: 9,
     paddingVertical: 6,
     borderRadius: 10,
+  },
+  statusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
   statusText: { fontSize: 10, fontWeight: "800" },
 
   amountGrid: {
     flexDirection: "row",
-    marginTop: 16,
+    alignItems: "center",
+    marginTop: 14,
     marginBottom: 13,
-    paddingVertical: 12,
-    backgroundColor: "#F7F9FC",
-    borderRadius: 13,
+    paddingVertical: 11,
+    backgroundColor: "#FAF8FF",
+    borderWidth: 1,
+    borderColor: "#EFEAF9",
+    borderRadius: 14,
   },
   amountCell: { flex: 1, alignItems: "center" },
-  amountLabel: { color: MUTED, fontSize: 10, marginBottom: 5 },
-  amountValue: { color: NAVY, fontSize: 13, fontWeight: "800" },
+  amountCellDivider: {
+    width: 1,
+    height: 24,
+    backgroundColor: "#E6DEF7",
+  },
+  amountLabel: {
+    color: MUTED,
+    fontSize: 9,
+    fontWeight: "800",
+    letterSpacing: 0.6,
+    marginBottom: 4,
+  },
+  amountValue: { color: NAVY, fontSize: 14, fontWeight: "800" },
 
   cardBottom: {
     flexDirection: "row",
@@ -2639,90 +2897,197 @@ const styles = StyleSheet.create({
   periodPill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
+    gap: 6,
     flex: 1,
+    backgroundColor: "#F6F2FF",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 9,
   },
-  periodText: { color: MUTED, fontSize: 10, flexShrink: 1 },
+  periodText: {
+    color: NAVY,
+    fontSize: 11,
+    fontWeight: "700",
+    flexShrink: 1,
+  },
   collectButton: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
     backgroundColor: PURPLE,
     borderRadius: 11,
-    paddingHorizontal: 13,
+    paddingHorizontal: 14,
     paddingVertical: 9,
   },
   collectButtonText: { color: WHITE, fontSize: 11, fontWeight: "800" },
-  paidLabel: { flexDirection: "row", alignItems: "center", gap: 5 },
-  paidLabelText: { color: GREEN, fontSize: 11, fontWeight: "700" },
+  paidLabel: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 9,
+  },
+  paidLabelText: { fontSize: 11, fontWeight: "800" },
 
   reminderButton: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 7,
-    paddingVertical: 11,
+    paddingVertical: 10,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: "#CFE9D9",
     backgroundColor: "#F1FAF5",
-    marginTop: 12,
+    marginTop: 11,
   },
   reminderButtonText: { color: GREEN, fontSize: 12, fontWeight: "800" },
 
   historyCard: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 11,
-    padding: 14,
-    borderRadius: 17,
+    padding: 15,
+    borderRadius: 20,
     backgroundColor: WHITE,
     borderWidth: 1,
     borderColor: BORDER,
-    marginBottom: 10,
+    borderLeftWidth: 4,
+    borderLeftColor: GREEN,
+    marginBottom: 12,
+    elevation: 2,
+    shadowColor: NAVY,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+  },
+  historyTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 11,
   },
   historyIcon: {
-    width: 37,
-    height: 37,
-    borderRadius: 13,
+    width: 42,
+    height: 42,
+    borderRadius: 14,
     backgroundColor: "#E8F7EE",
+    borderWidth: 1,
+    borderColor: "#CDEEDB",
     alignItems: "center",
     justifyContent: "center",
   },
   historyInfo: { flex: 1, minWidth: 0 },
-  historyRight: {
-    alignItems: "flex-end",
-    gap: 10,
-    maxWidth: 130,
-  },
-  historyAmount: { color: GREEN, fontSize: 13, fontWeight: "800" },
-  transactionActions: {
+  historyMetaBadges: {
     flexDirection: "row",
+    alignItems: "center",
     flexWrap: "wrap",
-    justifyContent: "flex-end",
     gap: 6,
+    marginTop: 4,
+  },
+  historyAmountBox: {
+    alignItems: "flex-end",
+    gap: 4,
+  },
+  historyAmount: { color: GREEN, fontSize: 16, fontWeight: "900" },
+  methodPillBadge: {
+    backgroundColor: "#F1F5F9",
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  methodPillText: {
+    color: MUTED,
+    fontSize: 9,
+    fontWeight: "800",
+    letterSpacing: 0.4,
+  },
+  historyDetailsStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "#FAF8FF",
+    borderWidth: 1,
+    borderColor: "#EFEAF9",
+    borderRadius: 11,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    marginTop: 12,
+  },
+  historyDetailItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  receiptNumberBadgeText: {
+    color: PURPLE,
+    fontSize: 11,
+    fontWeight: "800",
+  },
+  historyDetailText: {
+    color: NAVY,
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  historyPeriodLine: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: 9,
+    paddingHorizontal: 2,
+  },
+  historyPeriodText: {
+    color: MUTED,
+    fontSize: 11,
+    fontWeight: "600",
+    flex: 1,
+  },
+  historyActionBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    marginTop: 13,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: "#F1ECFA",
+  },
+  receiptActionButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: PURPLE,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  receiptActionText: {
+    color: WHITE,
+    fontSize: 11,
+    fontWeight: "800",
+  },
+  historySecondaryActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
   },
   transactionEditButton: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 7,
-    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
     backgroundColor: "#EEF3FC",
   },
-  transactionEditText: { color: NAVY, fontSize: 10, fontWeight: "800" },
+  transactionEditText: { color: NAVY, fontSize: 11, fontWeight: "800" },
   transactionDeleteButton: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 7,
-    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
     backgroundColor: "#FFF0F0",
   },
-  transactionDeleteText: { color: RED, fontSize: 10, fontWeight: "800" },
-  receiptText: { color: NAVY, fontSize: 10, marginTop: 5, fontWeight: "700" },
+  transactionDeleteText: { color: RED, fontSize: 11, fontWeight: "800" },
 
   loadingBox: { alignItems: "center", paddingVertical: 45 },
   emptyCard: {
@@ -2933,73 +3298,173 @@ const styles = StyleSheet.create({
 
   receiptImageViewport: {
     backgroundColor: WHITE,
-    borderRadius: 18,
+    borderRadius: 16,
     overflow: "hidden",
-  },
-  receiptShot: { backgroundColor: WHITE },
-  receiptLogoImage: { width: 48, height: 48, borderRadius: 12 },
-  receiptCard: {
-    backgroundColor: WHITE,
-    borderRadius: 18,
-    padding: 17,
     borderWidth: 1,
     borderColor: BORDER,
   },
-  receiptBrand: { alignItems: "center", paddingBottom: 15 },
+  receiptShot: {
+    backgroundColor: WHITE,
+  },
+  receiptCard: {
+    backgroundColor: WHITE,
+    paddingHorizontal: 18,
+    paddingBottom: 16,
+    paddingTop: 0,
+  },
+  receiptTopAccent: {
+    height: 6,
+    backgroundColor: PURPLE,
+    marginHorizontal: -18,
+    marginBottom: 16,
+  },
+  receiptHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 11,
+    marginBottom: 14,
+  },
   receiptLogo: {
-    width: 48,
-    height: 48,
-    backgroundColor: NAVY,
-    borderRadius: 16,
+    width: 40,
+    height: 40,
+    backgroundColor: PURPLE,
+    borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 10,
+    overflow: "hidden",
   },
-  receiptInstitute: { color: NAVY, fontSize: 19, fontWeight: "900" },
+  receiptLogoImage: {
+    width: 40,
+    height: 40,
+  },
+  receiptInstitute: {
+    color: NAVY,
+    fontSize: 16,
+    fontWeight: "900",
+  },
   receiptSubtitle: {
     color: MUTED,
     fontSize: 10,
     fontWeight: "800",
-    letterSpacing: 1.4,
-    marginTop: 5,
+    letterSpacing: 1.2,
+    marginTop: 2,
   },
-  receiptSuccess: {
+  receiptPaidPill: {
+    flexDirection: "row",
     alignItems: "center",
-    padding: 12,
-    backgroundColor: "#F0FAF4",
-    borderRadius: 12,
-    marginBottom: 12,
+    gap: 4,
+    backgroundColor: "#EBF9F1",
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
   },
-  receiptSuccessText: {
+  receiptPaidPillText: {
     color: GREEN,
-    fontSize: 12,
-    fontWeight: "800",
-    marginTop: 5,
+    fontSize: 10,
+    fontWeight: "900",
+    letterSpacing: 0.6,
   },
-  receiptAmountBox: {
-    backgroundColor: PURPLE_DARK,
+  receiptMetaStrip: {
+    flexDirection: "row",
+    justifyContent: "space-between",
     alignItems: "center",
-    borderRadius: 14,
-    padding: 15,
+    backgroundColor: "#F7F4FF",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 9,
     marginBottom: 14,
   },
-  receiptAmountLabel: { color: "#D6DEEB", fontSize: 11 },
-  receiptAmount: { color: GOLD, fontSize: 27, fontWeight: "900", marginTop: 4 },
+  receiptMetaText: {
+    color: MUTED,
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  receiptMetaBold: {
+    color: NAVY,
+    fontWeight: "800",
+  },
+  receiptDetailsBox: {
+    borderWidth: 1,
+    borderColor: "#EFEAF9",
+    borderRadius: 12,
+    paddingHorizontal: 13,
+    marginBottom: 14,
+  },
   receiptLine: {
     flexDirection: "row",
     justifyContent: "space-between",
+    alignItems: "center",
     gap: 12,
-    paddingVertical: 9,
+    paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: "#EEF1F5",
+    borderBottomColor: "#F2EFF9",
   },
-  receiptLineLabel: { color: MUTED, fontSize: 11, flex: 1 },
+  receiptLineLabel: {
+    color: MUTED,
+    fontSize: 12,
+    fontWeight: "600",
+  },
   receiptLineValue: {
     color: NAVY,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: "800",
     textAlign: "right",
-    flex: 1,
+    flexShrink: 1,
   },
-  receiptActions: { flexDirection: "row", gap: 9, marginTop: 13 },
+  receiptSummaryBox: {
+    backgroundColor: "#FAF8FF",
+    borderWidth: 1,
+    borderColor: "#E2D7FA",
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 12,
+  },
+  receiptSummaryMain: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  receiptPaidLabel: {
+    color: PURPLE_DARK,
+    fontSize: 11,
+    fontWeight: "900",
+    letterSpacing: 0.8,
+  },
+  receiptModeSub: {
+    color: MUTED,
+    fontSize: 10,
+    fontWeight: "600",
+    marginTop: 2,
+  },
+  receiptPaidValue: {
+    color: GREEN,
+    fontSize: 22,
+    fontWeight: "900",
+  },
+  receiptSummaryDivider: {
+    height: 1,
+    backgroundColor: "#E6DDF8",
+    marginVertical: 10,
+  },
+  receiptDueRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  receiptDueLabel: {
+    color: NAVY,
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  receiptDueValue: {
+    fontSize: 14,
+    fontWeight: "900",
+  },
+  receiptStampFooter: {
+    textAlign: "center",
+    color: MUTED,
+    fontSize: 10,
+    fontWeight: "500",
+  },
+  receiptActions: { flexDirection: "row", gap: 9, marginTop: 14 },
 });
