@@ -1,21 +1,22 @@
-
 import React from "react";
 import {
   View,
   Text,
   Pressable,
   StyleSheet,
-  Platform,
 } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { usePathname, router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-const PURPLE = "#611CD0";
 const PURPLE_DARK = "#44109D";
-const PURPLE_BRIGHT = "#4C02F7";
-const MUTED = "#9290A3";
+const PINK = "#E94D88";
+const PINK_DARK = "#C82D69";
+const PINK_SOFT = "#FCE8F1";
+const BORDER = "#E8E0F7";
+const MUTED = "#8B849E";
+const ACTIVE_GRADIENT = ["#D93877", "#8B1EC4", PURPLE_DARK] as const;
 
 const tabs = [
   { label: "Home", icon: "home", route: "/dashboard" },
@@ -60,18 +61,14 @@ export default function FloatingTabBar() {
             >
               {active ? (
                 <LinearGradient
-                  colors={[
-                    PURPLE,
-                    PURPLE_DARK,
-                    PURPLE_BRIGHT,
-                  ]}
+                  colors={ACTIVE_GRADIENT}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 1 }}
                   style={styles.activeIconBox}
                 >
                   <Feather
                     name={tab.icon}
-                    size={20}
+                    size={19}
                     color="#FFFFFF"
                   />
                 </LinearGradient>
@@ -79,7 +76,7 @@ export default function FloatingTabBar() {
                 <View style={styles.iconBox}>
                   <Feather
                     name={tab.icon}
-                    size={20}
+                    size={19}
                     color={MUTED}
                   />
                 </View>
@@ -115,22 +112,22 @@ const styles = StyleSheet.create({
   bar: {
     minHeight: 76,
     backgroundColor: "#FFFFFF",
-    borderRadius: 25,
+    borderRadius: 26,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-around",
     paddingHorizontal: 5,
     paddingVertical: 9,
-    borderWidth: 1,
-    borderColor: "#EDE7F8",
+    borderWidth: 1.2,
+    borderColor: BORDER,
 
     elevation: 14,
-    shadowColor: "#351078",
+    shadowColor: PURPLE_DARK,
     shadowOffset: {
       width: 0,
       height: 6,
     },
-    shadowOpacity: 0.12,
+    shadowOpacity: 0.14,
     shadowRadius: 14,
   },
 
@@ -145,6 +142,7 @@ const styles = StyleSheet.create({
 
   pressedItem: {
     opacity: 0.72,
+    transform: [{ scale: 0.97 }],
   },
 
   iconBox: {
@@ -162,35 +160,35 @@ const styles = StyleSheet.create({
     borderRadius: 13,
     alignItems: "center",
     justifyContent: "center",
-    elevation: 4,
-    shadowColor: PURPLE,
+    elevation: 5,
+    shadowColor: PINK_DARK,
     shadowOffset: {
       width: 0,
       height: 3,
     },
-    shadowOpacity: 0.25,
-    shadowRadius: 5,
+    shadowOpacity: 0.28,
+    shadowRadius: 6,
   },
 
   label: {
     color: MUTED,
     fontSize: 9,
-    fontWeight: "600",
+    fontWeight: "700",
     textAlign: "center",
     letterSpacing: 0.1,
   },
 
   activeLabel: {
-    color: PURPLE_DARK,
-    fontWeight: "800",
+    color: PINK_DARK,
+    fontWeight: "900",
   },
 
   activeIndicator: {
     position: "absolute",
-    bottom: -5,
-    width: 15,
+    bottom: -4,
+    width: 16,
     height: 3,
     borderRadius: 3,
-    backgroundColor: PURPLE,
+    backgroundColor: PINK,
   },
 });

@@ -4,25 +4,40 @@ import {
   Image,
   Modal,
   Pressable,
+  RefreshControl,
   ScrollView,
   StatusBar,
   StyleSheet,
   Text,
+  TouchableOpacity,
   View,
 } from "react-native";
-import { Feather } from "@expo/vector-icons";
+import { Feather, Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, router } from "expo-router";
+import { LinearGradient } from "expo-linear-gradient";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { supabase } from "../lib/supabase";
 import AppAlert, { type AppAlertType } from "../components/AppAlert";
-import { LinearGradient } from "expo-linear-gradient";
 
-const NAVY = "#202F42";
-const PURPLE = "#4C02F7";
+const NAVY = "#241344";
+const PURPLE = "#611CD0";
 const PURPLE_DARK = "#44109D";
+const PURPLE_BRIGHT = "#4C02F7";
+const LAVENDER = "#EDE7FF";
 const BG = "#F3F3FF";
-const MUTED = "#718096";
+const MUTED = "#6B7280";
 const BORDER = "#E8E3F5";
 const WHITE = "#FFFFFF";
+const GREEN = "#16845D";
+const GREEN_SOFT = "#E7F8F0";
+const RED = "#D94356";
+const RED_SOFT = "#FFF0F2";
+const AMBER = "#B7791F";
+const AMBER_SOFT = "#FFF5DA";
+const BLUE = "#0284C7";
+const BLUE_SOFT = "#E0F2FE";
+
+type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
 
 type Session = "morning" | "evening" | "batch";
 type ExclusiveChoice = "absent" | "holiday";
@@ -56,51 +71,62 @@ const prettyDate = (value: string): string =>
     year: "numeric",
   });
 
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "T";
+  return parts
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
+}
+
 const choices: {
   key: Choice;
   label: string;
-  icon: keyof typeof Feather.glyphMap;
+  icon: IoniconName;
   color: string;
   bg: string;
 }[] = [
   {
-    key: "absent",
-    label: "Absent",
-    icon: "x-circle",
-    color: "#C94F5B",
-    bg: "#FDECEF",
-  },
-  {
-    key: "holiday",
-    label: "Holiday",
-    icon: "sun",
-    color: "#A96C13",
-    bg: "#FFF2D9",
-  },
-  {
     key: "morning",
     label: "Morning",
-    icon: "sunrise",
-    color: "#3478B9",
-    bg: "#E5F1FF",
+    icon: "sunny",
+    color: BLUE,
+    bg: BLUE_SOFT,
   },
   {
     key: "evening",
     label: "Evening",
-    icon: "sunset",
-    color: "#7856A8",
-    bg: "#F0EAFE",
+    icon: "moon",
+    color: PURPLE,
+    bg: LAVENDER,
   },
   {
     key: "batch",
     label: "Batch",
-    icon: "users",
-    color: "#16845B",
-    bg: "#DDF7EB",
+    icon: "layers",
+    color: GREEN,
+    bg: GREEN_SOFT,
+  },
+  {
+    key: "absent",
+    label: "Absent",
+    icon: "close-circle",
+    color: RED,
+    bg: RED_SOFT,
+  },
+  {
+    key: "holiday",
+    label: "Holiday",
+    icon: "calendar",
+    color: AMBER,
+    bg: AMBER_SOFT,
   },
 ];
 
 export default function StaffAttendanceScreen() {
+  const insets = useSafeAreaInsets();
+
   const [date, setDate] = useState(iso(new Date()));
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [calendarMonth, setCalendarMonth] = useState(new Date());
@@ -109,6 +135,7 @@ export default function StaffAttendanceScreen() {
   const [selections, setSelections] = useState<Record<string, Selection>>({});
   const [saved, setSaved] = useState<Record<string, Selection>>({});
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [instituteId, setInstituteId] = useState("");
 
@@ -176,104 +203,108 @@ export default function StaffAttendanceScreen() {
     setAlert({ visible: true, title, message, type });
   };
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(
+    async (showLoader = true) => {
+      if (showLoader) setLoading(true);
 
-    try {
-      const {
-        data: { user },
-        error: authError,
-      } = await supabase.auth.getUser();
+      try {
+        const {
+          data: { user },
+          error: authError,
+        } = await supabase.auth.getUser();
 
-      if (authError) throw authError;
-      if (!user) throw new Error("Please sign in again.");
+        if (authError) throw authError;
+        if (!user) throw new Error("Please sign in again.");
 
-      const { data: members, error: memberError } = await supabase
-        .from("institute_members")
-        .select("institute_id,role")
-        .eq("user_id", user.id);
+        const { data: members, error: memberError } = await supabase
+          .from("institute_members")
+          .select("institute_id,role")
+          .eq("user_id", user.id);
 
-      if (memberError) throw memberError;
+        if (memberError) throw memberError;
 
-      if (!members?.length) {
-        throw new Error("Your account is not linked to an institute.");
-      }
-
-      if (members.length !== 1) {
-        throw new Error(
-          "This account has multiple institute memberships. Select an institute first.",
-        );
-      }
-
-      const iid = members[0].institute_id as string;
-      setInstituteId(iid);
-
-      const { data: people, error: staffError } = await supabase
-        .from("institute_staff")
-        .select(
-          "id,institute_id,full_name,photo_path,salary_type,salary_amount,weekly_holidays",
-        )
-        .eq("institute_id", iid)
-        .eq("status", "active")
-        .order("full_name");
-
-      if (staffError) throw staffError;
-
-      const withPhotos: Staff[] = await Promise.all(
-        (people ?? []).map(async (person: any) => {
-          let photo_url: string | null = null;
-
-          if (person.photo_path) {
-            const { data } = await supabase.storage
-              .from("staff-photos")
-              .createSignedUrl(person.photo_path, 3600);
-
-            photo_url = data?.signedUrl ?? null;
-          }
-
-          return { ...person, photo_url } as Staff;
-        }),
-      );
-
-      setStaff(withPhotos);
-
-      const { data: records, error: attendanceError } = await supabase
-        .from("staff_attendance")
-        .select(
-          "id,staff_id,institute_id,attendance_date,status,sessions,wage_amount,note",
-        )
-        .eq("institute_id", iid)
-        .eq("attendance_date", date);
-
-      if (attendanceError) throw attendanceError;
-
-      const mapped: Record<string, Selection> = {};
-
-      (records ?? []).forEach((record: any) => {
-        if (record.status === "absent" || record.status === "holiday") {
-          mapped[record.staff_id] = record.status;
-        } else {
-          const valid = (record.sessions ?? []).filter(
-            (value: unknown): value is Session =>
-              value === "morning" || value === "evening" || value === "batch",
-          );
-
-          mapped[record.staff_id] = valid.length ? valid : null;
+        if (!members?.length) {
+          throw new Error("Your account is not linked to an institute.");
         }
-      });
 
-      setSaved(mapped);
-      setSelections(mapped);
-    } catch (error: any) {
-      showAlert(
-        "Unable to load attendance",
-        error?.message ?? "Please try again.",
-        "error",
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [date]);
+        if (members.length !== 1) {
+          throw new Error(
+            "This account has multiple institute memberships. Select an institute first.",
+          );
+        }
+
+        const iid = members[0].institute_id as string;
+        setInstituteId(iid);
+
+        const { data: people, error: staffError } = await supabase
+          .from("institute_staff")
+          .select(
+            "id,institute_id,full_name,photo_path,salary_type,salary_amount,weekly_holidays",
+          )
+          .eq("institute_id", iid)
+          .eq("status", "active")
+          .order("full_name");
+
+        if (staffError) throw staffError;
+
+        const withPhotos: Staff[] = await Promise.all(
+          (people ?? []).map(async (person: any) => {
+            let photo_url: string | null = null;
+
+            if (person.photo_path) {
+              const { data } = await supabase.storage
+                .from("staff-photos")
+                .createSignedUrl(person.photo_path, 3600);
+
+              photo_url = data?.signedUrl ?? null;
+            }
+
+            return { ...person, photo_url } as Staff;
+          }),
+        );
+
+        setStaff(withPhotos);
+
+        const { data: records, error: attendanceError } = await supabase
+          .from("staff_attendance")
+          .select(
+            "id,staff_id,institute_id,attendance_date,status,sessions,wage_amount,note",
+          )
+          .eq("institute_id", iid)
+          .eq("attendance_date", date);
+
+        if (attendanceError) throw attendanceError;
+
+        const mapped: Record<string, Selection> = {};
+
+        (records ?? []).forEach((record: any) => {
+          if (record.status === "absent" || record.status === "holiday") {
+            mapped[record.staff_id] = record.status;
+          } else {
+            const valid = (record.sessions ?? []).filter(
+              (value: unknown): value is Session =>
+                value === "morning" || value === "evening" || value === "batch",
+            );
+
+            mapped[record.staff_id] = valid.length ? valid : null;
+          }
+        });
+
+        setSaved(mapped);
+        setSelections(mapped);
+      } catch (error: any) {
+        showAlert(
+          "Unable to load attendance",
+          error?.message ?? "Please try again.",
+          "error",
+        );
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [date],
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -291,8 +322,13 @@ export default function StaffAttendanceScreen() {
         (Array.isArray(value) && value.length > 0),
     ).length;
 
+    const present = values.filter(
+      (value) => Array.isArray(value) && value.length > 0,
+    ).length;
+
     return {
       marked,
+      present,
       unmarked: values.length - marked,
     };
   }, [staff, selections]);
@@ -316,7 +352,6 @@ export default function StaffAttendanceScreen() {
     setSelections((previous) => {
       const current: Selection = previous[id] ?? null;
 
-      // Absent and Holiday are exclusive statuses.
       if (choice === "absent" || choice === "holiday") {
         return {
           ...previous,
@@ -324,7 +359,6 @@ export default function StaffAttendanceScreen() {
         };
       }
 
-      // Morning, Evening and Batch can be selected together.
       const currentSessions: Session[] = Array.isArray(current) ? current : [];
 
       const nextSessions: Session[] = currentSessions.includes(choice)
@@ -336,6 +370,21 @@ export default function StaffAttendanceScreen() {
         [id]: nextSessions.length > 0 ? nextSessions : null,
       };
     });
+  };
+
+  const applyBulkChoice = (preset: "morning" | "evening" | "holiday" | "clear") => {
+    if (!staff.length) return;
+    const next: Record<string, Selection> = {};
+    for (const person of staff) {
+      if (preset === "clear") {
+        next[person.id] = null;
+      } else if (preset === "holiday") {
+        next[person.id] = "holiday";
+      } else {
+        next[person.id] = [preset];
+      }
+    }
+    setSelections(next);
   };
 
   const save = async () => {
@@ -437,7 +486,6 @@ export default function StaffAttendanceScreen() {
         };
       });
 
-      // Uses the existing staff_attendance table and unique key.
       const { error } = await supabase
         .from("staff_attendance")
         .upsert(payload, {
@@ -464,67 +512,100 @@ export default function StaffAttendanceScreen() {
     }
   };
 
+  const todayIso = iso(new Date());
+  const isTodaySelected = date === todayIso;
+
   return (
     <View style={styles.screen}>
-      <StatusBar barStyle="light-content" backgroundColor={NAVY} />
+      <StatusBar barStyle="light-content" backgroundColor={PURPLE_DARK} />
 
       <LinearGradient
-        colors={["#611CD0", "#44109D", "#4C02F7"]}
+        colors={[PURPLE, PURPLE_DARK, PURPLE_BRIGHT]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
-        style={styles.top}
+        style={[styles.top, { paddingTop: Math.max(insets.top, 12) + 10 }]}
       >
         <View style={styles.header}>
-          <Pressable onPress={() => router.back()} style={styles.back}>
-            <Feather name="arrow-left" size={24} color={WHITE} />
-          </Pressable>
+          <TouchableOpacity
+            onPress={() => router.back()}
+            style={styles.back}
+            activeOpacity={0.8}
+            accessibilityLabel="Go back"
+          >
+            <Feather name="arrow-left" size={20} color={WHITE} />
+          </TouchableOpacity>
 
-          <View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.eyebrow}>STAFF REGISTER</Text>
             <Text style={styles.title}>Mark Attendance</Text>
-            <Text style={styles.subtitle}>Teacher attendance register</Text>
+            <Text style={styles.subtitle}>
+              Daily session & leave log for teachers
+            </Text>
           </View>
+
+          {!isTodaySelected ? (
+            <TouchableOpacity
+              onPress={() => selectAttendanceDate(todayIso)}
+              style={styles.todayChipBtn}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="today-outline" size={14} color={WHITE} />
+              <Text style={styles.todayChipText}>Today</Text>
+            </TouchableOpacity>
+          ) : (
+            <View style={styles.headerBadgeIcon}>
+              <Ionicons name="checkmark-done-circle" size={23} color={WHITE} />
+            </View>
+          )}
         </View>
 
+        {/* Date Selector Card */}
         <View style={styles.dateCard}>
-          <Pressable
+          <TouchableOpacity
             style={styles.dateArrow}
             onPress={() => changeDate(-1)}
+            activeOpacity={0.75}
             accessibilityLabel="Previous day"
           >
-            <Feather name="chevron-left" size={26} color={NAVY} />
-          </Pressable>
+            <Ionicons name="chevron-back" size={20} color={NAVY} />
+          </TouchableOpacity>
 
           <Pressable style={styles.dateMiddle} onPress={openAttendanceCalendar}>
-            <Text style={styles.dateText}>{prettyDate(date)}</Text>
+            <View style={styles.dateMainRow}>
+              <Ionicons name="calendar" size={16} color={PURPLE} />
+              <Text style={styles.dateText}>{prettyDate(date)}</Text>
+            </View>
 
             <View style={styles.todayRow}>
               <Text style={styles.todayText}>
-                {date === iso(new Date()) ? "Today" : "Tap to choose date"}
+                {isTodaySelected ? "Today · Tap to change" : "Tap to pick date"}
               </Text>
-              <Feather name="chevron-down" size={17} color={MUTED} />
+              <Feather name="chevron-down" size={14} color={PURPLE} />
             </View>
           </Pressable>
 
-          <Pressable
-            disabled={date >= iso(new Date())}
+          <TouchableOpacity
+            disabled={date >= todayIso}
+            activeOpacity={0.75}
             style={[
               styles.dateArrow,
-              date >= iso(new Date()) && styles.disabledDateArrow,
+              date >= todayIso && styles.disabledDateArrow,
             ]}
             onPress={() => changeDate(1)}
             accessibilityLabel="Next day"
           >
-            <Feather name="chevron-right" size={26} color={NAVY} />
-          </Pressable>
+            <Ionicons name="chevron-forward" size={20} color={NAVY} />
+          </TouchableOpacity>
         </View>
 
+        {/* Progress Card */}
         <View style={styles.progressCard}>
           <View style={styles.progressTopRow}>
             <View>
-              <Text style={styles.progressLabel}>Attendance progress</Text>
+              <Text style={styles.progressLabel}>Register completion</Text>
               <Text style={styles.progressValue}>
                 {counts.marked}{" "}
-                <Text style={styles.progressOf}>/ {staff.length}</Text>
+                <Text style={styles.progressOf}>/ {staff.length} marked</Text>
               </Text>
             </View>
             <View style={styles.progressPercentBadge}>
@@ -548,6 +629,10 @@ export default function StaffAttendanceScreen() {
           </View>
           <View style={styles.progressLegend}>
             <View style={styles.legendItem}>
+              <View style={styles.legendDotPresent} />
+              <Text style={styles.legendText}>{counts.present} present</Text>
+            </View>
+            <View style={styles.legendItem}>
               <View style={styles.legendDotDone} />
               <Text style={styles.legendText}>{counts.marked} marked</Text>
             </View>
@@ -559,6 +644,7 @@ export default function StaffAttendanceScreen() {
         </View>
       </LinearGradient>
 
+      {/* Calendar Modal */}
       <Modal
         visible={showDatePicker}
         transparent
@@ -597,7 +683,7 @@ export default function StaffAttendanceScreen() {
                   accessibilityRole="button"
                   accessibilityLabel="Go to current month"
                 >
-                  <Feather name="calendar" size={14} color={PURPLE} />
+                  <Ionicons name="calendar-outline" size={14} color={PURPLE} />
                   <Text style={styles.todayButtonText}>Today</Text>
                 </Pressable>
               </View>
@@ -618,7 +704,7 @@ export default function StaffAttendanceScreen() {
                   accessibilityRole="button"
                   accessibilityLabel="Previous month"
                 >
-                  <Feather name="chevron-left" size={22} color={PURPLE} />
+                  <Ionicons name="chevron-back" size={20} color={PURPLE} />
                 </Pressable>
 
                 <Pressable
@@ -636,7 +722,7 @@ export default function StaffAttendanceScreen() {
                   </Text>
                   <Feather
                     name={showYearPicker ? "chevron-up" : "chevron-down"}
-                    size={17}
+                    size={16}
                     color={PURPLE}
                   />
                 </Pressable>
@@ -656,7 +742,7 @@ export default function StaffAttendanceScreen() {
                   accessibilityRole="button"
                   accessibilityLabel="Next month"
                 >
-                  <Feather name="chevron-right" size={22} color={PURPLE} />
+                  <Ionicons name="chevron-forward" size={20} color={PURPLE} />
                 </Pressable>
               </View>
 
@@ -696,8 +782,8 @@ export default function StaffAttendanceScreen() {
                             {year}
                           </Text>
                           {selectedYear && (
-                            <Feather
-                              name="check-circle"
+                            <Ionicons
+                              name="checkmark-circle"
                               size={19}
                               color={PURPLE}
                             />
@@ -735,8 +821,8 @@ export default function StaffAttendanceScreen() {
                         String(day).padStart(2, "0"),
                       ].join("-");
                       const isSelected = value === date;
-                      const isToday = value === iso(new Date());
-                      const isFuture = value > iso(new Date());
+                      const isToday = value === todayIso;
+                      const isFuture = value > todayIso;
 
                       return (
                         <Pressable
@@ -794,32 +880,106 @@ export default function StaffAttendanceScreen() {
 
       {loading ? (
         <View style={styles.center}>
-          <ActivityIndicator size="large" color={NAVY} />
+          <ActivityIndicator size="large" color={PURPLE} />
           <Text style={styles.muted}>Loading teachers…</Text>
         </View>
       ) : (
         <ScrollView
-          contentContainerStyle={styles.list}
+          contentContainerStyle={[
+            styles.list,
+            { paddingBottom: Math.max(insets.bottom, 16) + 125 },
+          ]}
           showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => {
+                setRefreshing(true);
+                void load(false);
+              }}
+              tintColor={PURPLE}
+            />
+          }
         >
           {staff.length > 0 && (
-            <View style={styles.listHeading}>
-              <View>
-                <Text style={styles.listTitle}>Teacher register</Text>
-                <Text style={styles.listSubtitle}>
-                  Select the applicable attendance for each teacher
-                </Text>
+            <>
+              <View style={styles.listHeading}>
+                <View>
+                  <Text style={styles.listTitle}>Teacher register</Text>
+                  <Text style={styles.listSubtitle}>
+                    Tap sessions or status for each teacher
+                  </Text>
+                </View>
+                <View style={styles.staffCountBadge}>
+                  <Ionicons name="people" size={14} color={PURPLE} />
+                  <Text style={styles.staffCountText}>
+                    {staff.length} Staff
+                  </Text>
+                </View>
               </View>
-              <View style={styles.staffCountBadge}>
-                <Feather name="users" size={13} color={PURPLE_DARK} />
-                <Text style={styles.staffCountText}>{staff.length}</Text>
-              </View>
-            </View>
+
+              {/* Quick Bulk Fill Strip */}
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.bulkStrip}
+              >
+                <TouchableOpacity
+                  onPress={() => applyBulkChoice("morning")}
+                  style={[styles.bulkPill, { backgroundColor: BLUE_SOFT }]}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons name="sunny" size={13} color={BLUE} />
+                  <Text style={[styles.bulkPillText, { color: BLUE }]}>
+                    All Morning
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={() => applyBulkChoice("evening")}
+                  style={[styles.bulkPill, { backgroundColor: LAVENDER }]}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons name="moon" size={13} color={PURPLE} />
+                  <Text style={[styles.bulkPillText, { color: PURPLE }]}>
+                    All Evening
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={() => applyBulkChoice("holiday")}
+                  style={[styles.bulkPill, { backgroundColor: AMBER_SOFT }]}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons name="calendar" size={13} color={AMBER} />
+                  <Text style={[styles.bulkPillText, { color: AMBER }]}>
+                    All Holiday
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={() => applyBulkChoice("clear")}
+                  style={[styles.bulkPill, styles.bulkClearPill]}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons name="refresh-outline" size={13} color={MUTED} />
+                  <Text style={[styles.bulkPillText, { color: MUTED }]}>
+                    Clear All
+                  </Text>
+                </TouchableOpacity>
+              </ScrollView>
+            </>
           )}
+
           {staff.length === 0 ? (
             <View style={styles.empty}>
-              <Feather name="users" size={34} color={MUTED} />
-              <Text style={styles.emptyText}>No active teachers found.</Text>
+              <View style={styles.emptyIconCircle}>
+                <Ionicons name="people" size={30} color={PURPLE} />
+              </View>
+              <Text style={styles.emptyTitle}>No active teachers</Text>
+              <Text style={styles.emptyText}>
+                Add active teachers to your institute to mark daily attendance.
+              </Text>
             </View>
           ) : (
             staff.map((person) => {
@@ -831,12 +991,18 @@ export default function StaffAttendanceScreen() {
                 selected !== null &&
                 (!Array.isArray(selected) || selected.length > 0);
 
+              const hasSelection =
+                selected === "absent" ||
+                selected === "holiday" ||
+                (Array.isArray(selected) && selected.length > 0);
+
               return (
                 <View
                   key={person.id}
                   style={[
                     styles.teacherCard,
                     isSaved && styles.teacherCardSaved,
+                    !isSaved && hasSelection && styles.teacherCardDraft,
                   ]}
                 >
                   <View style={styles.teacherHeader}>
@@ -846,46 +1012,88 @@ export default function StaffAttendanceScreen() {
                         style={styles.avatar}
                       />
                     ) : (
-                      <View style={styles.avatarFallback}>
-                        <Feather name="user" size={25} color={MUTED} />
-                      </View>
+                      <LinearGradient
+                        colors={["#F2ECFF", "#DFD3FF"]}
+                        style={styles.avatarFallback}
+                      >
+                        <Text style={styles.avatarInitials}>
+                          {getInitials(person.full_name)}
+                        </Text>
+                      </LinearGradient>
                     )}
 
                     <View style={styles.teacherInfo}>
-                      <Text style={styles.teacherName}>{person.full_name}</Text>
+                      <Text style={styles.teacherName} numberOfLines={1}>
+                        {person.full_name}
+                      </Text>
 
                       <View style={styles.teacherMetaRow}>
                         <View
                           style={[
-                            styles.statusDot,
+                            styles.statusPill,
                             isSaved
-                              ? styles.statusDotSaved
-                              : selected
-                                ? styles.statusDotPending
-                                : styles.statusDotEmpty,
+                              ? { backgroundColor: GREEN_SOFT }
+                              : hasSelection
+                                ? { backgroundColor: AMBER_SOFT }
+                                : { backgroundColor: "#F3F4F6" },
                           ]}
-                        />
-                        <Text style={styles.teacherMeta}>
-                          {isSaved
-                            ? "Attendance saved"
-                            : selected
-                              ? "Unsaved changes"
-                              : "Awaiting attendance"}
-                        </Text>
+                        >
+                          <Ionicons
+                            name={
+                              isSaved
+                                ? "checkmark-circle"
+                                : hasSelection
+                                  ? "time"
+                                  : "ellipse-outline"
+                            }
+                            size={12}
+                            color={
+                              isSaved
+                                ? GREEN
+                                : hasSelection
+                                  ? AMBER
+                                  : MUTED
+                            }
+                          />
+                          <Text
+                            style={[
+                              styles.statusPillText,
+                              {
+                                color: isSaved
+                                  ? GREEN
+                                  : hasSelection
+                                    ? AMBER
+                                    : MUTED,
+                              },
+                            ]}
+                          >
+                            {isSaved
+                              ? "Saved"
+                              : hasSelection
+                                ? "Unsaved"
+                                : "Pending"}
+                          </Text>
+                        </View>
+
+                        {Array.isArray(selected) && selected.length > 0 ? (
+                          <View style={styles.sessionCountPill}>
+                            <Text style={styles.sessionCountText}>
+                              {selected.length}{" "}
+                              {selected.length === 1 ? "session" : "sessions"}
+                            </Text>
+                          </View>
+                        ) : null}
                       </View>
                     </View>
-
-                    {isSaved && (
-                      <Feather name="check-circle" size={19} color="#16845B" />
-                    )}
                   </View>
 
                   <View style={styles.optionHeadingRow}>
                     <Text style={styles.optionHeading}>Attendance status</Text>
                     <Text style={styles.optionHint}>
-                      Multiple sessions allowed
+                      Multi-session allowed
                     </Text>
                   </View>
+
                   <View style={styles.options}>
                     {choices.map((choice) => {
                       const active =
@@ -905,12 +1113,13 @@ export default function StaffAttendanceScreen() {
                             active && {
                               backgroundColor: choice.bg,
                               borderColor: choice.color,
+                              borderWidth: 1.5,
                             },
                           ]}
                         >
-                          <Feather
+                          <Ionicons
                             name={choice.icon}
-                            size={16}
+                            size={17}
                             color={active ? choice.color : MUTED}
                           />
 
@@ -933,9 +1142,16 @@ export default function StaffAttendanceScreen() {
         </ScrollView>
       )}
 
-      <View style={styles.bottom}>
-        <Pressable
+      {/* Sticky Save Footer */}
+      <View
+        style={[
+          styles.bottom,
+          { paddingBottom: Math.max(insets.bottom, 14) + 8 },
+        ]}
+      >
+        <TouchableOpacity
           disabled={saving || loading || staff.length === 0}
+          activeOpacity={0.85}
           style={[
             styles.saveButton,
             (saving || loading || !staff.length) && styles.saveButtonDisabled,
@@ -944,7 +1160,7 @@ export default function StaffAttendanceScreen() {
           accessibilityRole="button"
         >
           <LinearGradient
-            colors={["#611CD0", "#44109D", "#4C02F7"]}
+            colors={[PURPLE, PURPLE_DARK, PURPLE_BRIGHT]}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={styles.saveButtonGradient}
@@ -953,16 +1169,16 @@ export default function StaffAttendanceScreen() {
               <ActivityIndicator color={WHITE} />
             ) : (
               <>
-                <Feather name="check-circle" size={20} color={WHITE} />
+                <Ionicons name="checkmark-circle" size={20} color={WHITE} />
                 <Text style={styles.saveText}>Save Attendance</Text>
-                <Feather name="arrow-right" size={19} color={WHITE} />
+                <Feather name="arrow-right" size={18} color={WHITE} />
               </>
             )}
           </LinearGradient>
-        </Pressable>
+        </TouchableOpacity>
         <Text style={styles.bottomHint}>
           {counts.unmarked === 0 && staff.length > 0
-            ? "All teachers are marked for this date"
+            ? "All teachers are marked and ready to save"
             : `${counts.unmarked} teacher${counts.unmarked === 1 ? "" : "s"} still need attendance`}
         </Text>
       </View>
@@ -992,62 +1208,93 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   header: {
-    paddingTop: 48,
-    paddingHorizontal: 20,
+    paddingHorizontal: 18,
     flexDirection: "row",
     alignItems: "center",
-    gap: 14,
+    gap: 12,
   },
   back: {
-    width: 44,
-    height: 44,
-    borderRadius: 15,
+    width: 40,
+    height: 40,
+    borderRadius: 13,
     backgroundColor: "rgba(255,255,255,0.16)",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.2)",
+    borderColor: "rgba(255,255,255,0.24)",
     alignItems: "center",
     justifyContent: "center",
   },
+  eyebrow: {
+    color: "#E2D5FF",
+    fontSize: 9,
+    fontWeight: "900",
+    letterSpacing: 1.4,
+  },
   title: {
-    fontSize: 24,
+    fontSize: 23,
     fontWeight: "900",
     color: WHITE,
     letterSpacing: -0.4,
+    marginTop: 2,
   },
   subtitle: {
-    fontSize: 13,
-    color: "#E2D7FF",
-    marginTop: 4,
-    fontWeight: "500",
+    fontSize: 11.5,
+    color: "#ECE4FF",
+    marginTop: 2,
   },
+  todayChipBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "rgba(255,255,255,0.2)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.28)",
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 12,
+  },
+  todayChipText: {
+    color: WHITE,
+    fontSize: 11.5,
+    fontWeight: "800",
+  },
+  headerBadgeIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    backgroundColor: "rgba(255,255,255,0.16)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  // Calendar Modal
   calendarModalRoot: {
     flex: 1,
     justifyContent: "flex-end",
-    backgroundColor: "rgba(17,35,52,0.38)",
+    backgroundColor: "rgba(24, 12, 48, 0.55)",
   },
   calendarShade: { ...StyleSheet.absoluteFill },
   calendarSheet: {
     maxHeight: "88%",
     backgroundColor: WHITE,
-    borderTopLeftRadius: 26,
-    borderTopRightRadius: 26,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     paddingHorizontal: 20,
     paddingTop: 14,
     paddingBottom: 24,
   },
   calendarHandle: {
-    width: 43,
+    width: 42,
     height: 5,
     borderRadius: 3,
-    backgroundColor: "#D0DCE6",
+    backgroundColor: "#DDD6F3",
     alignSelf: "center",
-    marginBottom: 17,
+    marginBottom: 15,
   },
   calendarSheetTitle: {
     color: NAVY,
-    fontSize: 21,
-    fontWeight: "800",
-    marginBottom: 15,
+    fontSize: 20,
+    fontWeight: "900",
+    marginBottom: 14,
   },
   datePicker: {
     backgroundColor: WHITE,
@@ -1067,15 +1314,15 @@ const styles = StyleSheet.create({
     color: PURPLE,
     fontSize: 10,
     letterSpacing: 1.1,
-    fontWeight: "800",
-    marginBottom: 4,
+    fontWeight: "900",
+    marginBottom: 3,
   },
-  calendarHint: { color: MUTED, fontSize: 13, fontWeight: "500" },
+  calendarHint: { color: MUTED, fontSize: 12.5, fontWeight: "600" },
   todayButton: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    backgroundColor: "#F3EEFF",
+    backgroundColor: LAVENDER,
     borderRadius: 12,
     paddingHorizontal: 11,
     paddingVertical: 8,
@@ -1087,7 +1334,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     marginBottom: 12,
   },
-  monthTitle: { color: NAVY, fontSize: 16, fontWeight: "800" },
+  monthTitle: { color: NAVY, fontSize: 16, fontWeight: "900" },
   monthArrow: {
     width: 38,
     height: 38,
@@ -1104,7 +1351,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 9,
     borderRadius: 12,
-    backgroundColor: "#F3EEFF",
+    backgroundColor: LAVENDER,
   },
   yearPickerPanel: {
     borderWidth: 1,
@@ -1132,14 +1379,14 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     borderRadius: 10,
   },
-  yearOptionActive: { backgroundColor: "#F0E8FF" },
+  yearOptionActive: { backgroundColor: LAVENDER },
   yearOptionText: { color: "#1F2937", fontSize: 14, fontWeight: "600" },
-  yearOptionTextActive: { color: PURPLE, fontWeight: "800" },
+  yearOptionTextActive: { color: PURPLE, fontWeight: "900" },
   calendarGrid: { flexDirection: "row", flexWrap: "wrap" },
   calendarWeekday: {
     width: "14.285%",
     textAlign: "center",
-    color: "#96AAB9",
+    color: MUTED,
     fontWeight: "800",
     paddingVertical: 10,
   },
@@ -1154,12 +1401,12 @@ const styles = StyleSheet.create({
   calendarDayCellSelected: { backgroundColor: PURPLE },
   calendarDayCellToday: {
     borderWidth: 1.5,
-    borderColor: "#C4B5FD",
+    borderColor: PURPLE,
   },
   calendarDayCellDisabled: { opacity: 0.3 },
-  calendarDayText: { color: "#1F2937", fontSize: 14, fontWeight: "600" },
-  calendarDayTextSelected: { color: WHITE, fontWeight: "800" },
-  calendarDayTextToday: { color: PURPLE, fontWeight: "800" },
+  calendarDayText: { color: NAVY, fontSize: 14, fontWeight: "700" },
+  calendarDayTextSelected: { color: WHITE, fontWeight: "900" },
+  calendarDayTextToday: { color: PURPLE, fontWeight: "900" },
   calendarDayTextDisabled: { color: "#9AA5AF" },
   calendarFooter: {
     flexDirection: "row",
@@ -1167,7 +1414,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 6,
     borderTopWidth: 1,
-    borderTopColor: "#F0ECF8",
+    borderTopColor: BORDER,
     marginTop: 10,
     paddingTop: 12,
   },
@@ -1175,16 +1422,17 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: "#C4B5FD",
+    backgroundColor: LAVENDER,
   },
   calendarLegendDotSelected: { backgroundColor: PURPLE, marginLeft: 10 },
   calendarFooterText: { color: MUTED, fontSize: 11, fontWeight: "600" },
 
+  // Date Card
   dateCard: {
     marginHorizontal: 18,
-    marginTop: 20,
+    marginTop: 18,
     backgroundColor: WHITE,
-    borderRadius: 20,
+    borderRadius: 19,
     padding: 6,
     flexDirection: "row",
     alignItems: "center",
@@ -1196,9 +1444,9 @@ const styles = StyleSheet.create({
     elevation: 4,
   },
   dateArrow: {
-    width: 46,
-    height: 46,
-    borderRadius: 15,
+    width: 44,
+    height: 44,
+    borderRadius: 14,
     backgroundColor: "#F4F0FF",
     alignItems: "center",
     justifyContent: "center",
@@ -1211,26 +1459,33 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingVertical: 4,
   },
+  dateMainRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
   dateText: {
-    fontSize: 16,
-    fontWeight: "800",
+    fontSize: 15.5,
+    fontWeight: "900",
     color: NAVY,
     textAlign: "center",
   },
   todayRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    marginTop: 5,
+    gap: 5,
+    marginTop: 3,
   },
   todayText: {
-    fontSize: 12,
-    color: PURPLE_DARK,
+    fontSize: 11.5,
+    color: PURPLE,
     fontWeight: "700",
   },
+
+  // Progress Card
   progressCard: {
     marginHorizontal: 18,
-    marginTop: 14,
+    marginTop: 13,
     padding: 15,
     borderRadius: 19,
     backgroundColor: "rgba(255,255,255,0.14)",
@@ -1244,23 +1499,23 @@ const styles = StyleSheet.create({
   },
   progressLabel: {
     color: "#E7DEFF",
-    fontSize: 12,
-    fontWeight: "600",
+    fontSize: 11.5,
+    fontWeight: "700",
   },
   progressValue: {
     color: WHITE,
-    fontSize: 25,
+    fontSize: 24,
     fontWeight: "900",
     marginTop: 2,
   },
   progressOf: {
     color: "#D5C7FF",
-    fontSize: 15,
-    fontWeight: "600",
+    fontSize: 14,
+    fontWeight: "700",
   },
   progressPercentBadge: {
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: 6,
     borderRadius: 12,
     backgroundColor: "rgba(255,255,255,0.18)",
   },
@@ -1274,7 +1529,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     backgroundColor: "rgba(255,255,255,0.22)",
     overflow: "hidden",
-    marginTop: 12,
+    marginTop: 11,
   },
   progressFill: {
     height: "100%",
@@ -1284,7 +1539,7 @@ const styles = StyleSheet.create({
   progressLegend: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 18,
+    gap: 16,
     marginTop: 10,
   },
   legendItem: {
@@ -1292,11 +1547,17 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 6,
   },
+  legendDotPresent: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: "#6EE7B7",
+  },
   legendDotDone: {
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: "#A7F3D0",
+    backgroundColor: WHITE,
   },
   legendDotPending: {
     width: 7,
@@ -1307,60 +1568,87 @@ const styles = StyleSheet.create({
   legendText: {
     color: "#F0EAFE",
     fontSize: 11,
-    fontWeight: "600",
+    fontWeight: "700",
   },
+
+  // List & Bulk Bar
   list: {
     paddingHorizontal: 16,
-    paddingTop: 20,
-    paddingBottom: 145,
+    paddingTop: 18,
   },
   listHeading: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 14,
+    marginBottom: 12,
     paddingHorizontal: 2,
   },
   listTitle: {
     color: NAVY,
-    fontSize: 19,
+    fontSize: 18,
     fontWeight: "900",
     letterSpacing: -0.3,
   },
   listSubtitle: {
     color: MUTED,
-    fontSize: 12,
-    marginTop: 4,
+    fontSize: 11.5,
+    marginTop: 2,
   },
   staffCountBadge: {
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    backgroundColor: "#EDE7FF",
+    backgroundColor: LAVENDER,
     borderRadius: 12,
     paddingHorizontal: 11,
-    paddingVertical: 7,
+    paddingVertical: 6,
   },
   staffCountText: {
-    color: PURPLE_DARK,
+    color: PURPLE,
     fontSize: 12,
+    fontWeight: "900",
+  },
+  bulkStrip: {
+    gap: 8,
+    paddingBottom: 14,
+  },
+  bulkPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+  },
+  bulkClearPill: {
+    backgroundColor: WHITE,
+    borderWidth: 1,
+    borderColor: BORDER,
+  },
+  bulkPillText: {
+    fontSize: 11.5,
     fontWeight: "800",
   },
+
+  // Teacher Card
   teacherCard: {
     backgroundColor: WHITE,
     borderRadius: 21,
     borderWidth: 1,
     borderColor: BORDER,
     padding: 14,
-    marginBottom: 13,
-    shadowColor: "#34215F",
+    marginBottom: 12,
+    shadowColor: PURPLE_DARK,
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.045,
     shadowRadius: 9,
     elevation: 2,
   },
   teacherCardSaved: {
-    borderColor: "#CDEBDD",
+    borderColor: "#B7E4CE",
+  },
+  teacherCardDraft: {
+    borderColor: "#D8CCFF",
   },
   teacherHeader: {
     flexDirection: "row",
@@ -1372,18 +1660,22 @@ const styles = StyleSheet.create({
     height: 56,
     borderRadius: 18,
     backgroundColor: BG,
-    borderWidth: 2,
-    borderColor: "#EEE8FF",
+    borderWidth: 1.5,
+    borderColor: "#E4DCFC",
   },
   avatarFallback: {
     width: 56,
     height: 56,
     borderRadius: 18,
-    backgroundColor: "#F0EBFF",
     borderWidth: 1,
-    borderColor: "#E5DAFF",
+    borderColor: "#DFD3FF",
     alignItems: "center",
     justifyContent: "center",
+  },
+  avatarInitials: {
+    color: PURPLE,
+    fontSize: 19,
+    fontWeight: "900",
   },
   teacherInfo: {
     flex: 1,
@@ -1391,44 +1683,55 @@ const styles = StyleSheet.create({
   },
   teacherName: {
     fontSize: 16,
-    fontWeight: "800",
+    fontWeight: "900",
     color: NAVY,
   },
   teacherMetaRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 7,
     marginTop: 6,
   },
-  statusDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
+  statusPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 3.5,
+    borderRadius: 8,
   },
-  statusDotSaved: { backgroundColor: "#16845B" },
-  statusDotPending: { backgroundColor: "#D99122" },
-  statusDotEmpty: { backgroundColor: "#A0AEC0" },
-  teacherMeta: {
-    fontSize: 11,
-    color: MUTED,
-    fontWeight: "600",
+  statusPillText: {
+    fontSize: 10.5,
+    fontWeight: "800",
   },
+  sessionCountPill: {
+    backgroundColor: LAVENDER,
+    paddingHorizontal: 8,
+    paddingVertical: 3.5,
+    borderRadius: 8,
+  },
+  sessionCountText: {
+    color: PURPLE,
+    fontSize: 10.5,
+    fontWeight: "800",
+  },
+
   optionHeadingRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginTop: 17,
+    marginTop: 15,
     marginBottom: 9,
   },
   optionHeading: {
-    color: "#475569",
+    color: NAVY,
     fontSize: 12,
     fontWeight: "800",
   },
   optionHint: {
-    color: "#9AA4B2",
-    fontSize: 10,
-    fontWeight: "500",
+    color: MUTED,
+    fontSize: 10.5,
+    fontWeight: "600",
   },
   options: {
     flexDirection: "row",
@@ -1437,7 +1740,7 @@ const styles = StyleSheet.create({
   },
   option: {
     flexGrow: 1,
-    flexBasis: "28%",
+    flexBasis: "29%",
     minHeight: 48,
     paddingVertical: 8,
     paddingHorizontal: 7,
@@ -1447,13 +1750,15 @@ const styles = StyleSheet.create({
     backgroundColor: "#FCFBFF",
     alignItems: "center",
     justifyContent: "center",
-    gap: 5,
+    gap: 4,
   },
   optionText: {
     fontSize: 11,
     fontWeight: "800",
-    color: "#64748B",
+    color: MUTED,
   },
+
+  // Bottom Sticky Footer
   bottom: {
     position: "absolute",
     bottom: 0,
@@ -1461,22 +1766,21 @@ const styles = StyleSheet.create({
     right: 0,
     paddingHorizontal: 16,
     paddingTop: 12,
-    paddingBottom: 22,
     backgroundColor: WHITE,
     borderTopWidth: 1,
     borderTopColor: BORDER,
-    shadowColor: "#25164D",
+    shadowColor: PURPLE_DARK,
     shadowOffset: { width: 0, height: -4 },
     shadowOpacity: 0.06,
     shadowRadius: 12,
     elevation: 12,
   },
   saveButton: {
-    borderRadius: 17,
+    borderRadius: 16,
     overflow: "hidden",
   },
   saveButtonGradient: {
-    minHeight: 56,
+    minHeight: 52,
     paddingHorizontal: 18,
     alignItems: "center",
     justifyContent: "center",
@@ -1488,7 +1792,7 @@ const styles = StyleSheet.create({
   },
   saveText: {
     color: WHITE,
-    fontSize: 16,
+    fontSize: 15.5,
     fontWeight: "900",
     flex: 1,
     textAlign: "center",
@@ -1498,8 +1802,9 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "600",
     textAlign: "center",
-    marginTop: 8,
+    marginTop: 7,
   },
+
   center: {
     flex: 1,
     alignItems: "center",
@@ -1508,21 +1813,37 @@ const styles = StyleSheet.create({
   },
   muted: {
     color: MUTED,
-    fontSize: 14,
+    fontSize: 13.5,
+    fontWeight: "600",
   },
   empty: {
     backgroundColor: WHITE,
     borderRadius: 22,
     borderWidth: 1,
     borderColor: BORDER,
-    paddingVertical: 42,
+    paddingVertical: 36,
     paddingHorizontal: 22,
     alignItems: "center",
-    gap: 12,
+  },
+  emptyIconCircle: {
+    width: 60,
+    height: 60,
+    borderRadius: 20,
+    backgroundColor: LAVENDER,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 12,
+  },
+  emptyTitle: {
+    fontSize: 16,
+    color: NAVY,
+    fontWeight: "900",
   },
   emptyText: {
-    fontSize: 15,
+    fontSize: 12.5,
     color: MUTED,
-    fontWeight: "600",
+    textAlign: "center",
+    marginTop: 6,
+    lineHeight: 18,
   },
 });

@@ -1,4 +1,5 @@
 import { Feather } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import {
@@ -21,8 +22,18 @@ import {
   type StudentIdCardSettings,
 } from "../lib/student-id-card-settings";
 
-const navy = "#243448";
-const background = "#F1F5F8";
+const NAVY = "#241344";
+const PURPLE = "#611CD0";
+const PURPLE_DARK = "#44109D";
+const LAVENDER = "#EDE7FF";
+const BG = "#F6F3FF";
+const WHITE = "#FFFFFF";
+const MUTED = "#6B7280";
+const BORDER = "#E8E0F7";
+const PINK = "#E94D88";
+const PINK_DARK = "#C82D69";
+const PINK_SOFT = "#FCE8F1";
+const HEADER_GRADIENT = ["#D93877", "#8B1EC4", PURPLE_DARK] as const;
 
 type BooleanSettingKey = {
   [Key in keyof StudentIdCardSettings]: StudentIdCardSettings[Key] extends boolean
@@ -56,7 +67,10 @@ function TemplatePreview({ horizontal }: { horizontal: boolean }) {
           horizontal && styles.templateCardHorizontal,
         ]}
       >
-        <View
+        <LinearGradient
+          colors={HEADER_GRADIENT}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0 }}
           style={[
             styles.templateTop,
             horizontal && styles.templateTopHorizontal,
@@ -68,10 +82,15 @@ function TemplatePreview({ horizontal }: { horizontal: boolean }) {
             horizontal && styles.templatePhotoHorizontal,
           ]}
         />
-        <View style={styles.templateLines}>
+        <View
+          style={[
+            styles.templateLines,
+            horizontal && styles.templateLinesHorizontal,
+          ]}
+        >
+          <View style={styles.templateLineAccent} />
           <View style={styles.templateLine} />
           <View style={[styles.templateLine, styles.templateLineShort]} />
-          {horizontal && <View style={styles.templateLineShort} />}
         </View>
         <View
           style={[
@@ -174,21 +193,31 @@ export default function StudentIdCardSettingsScreen() {
 
   return (
     <View style={styles.screen}>
-      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
-      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+      <StatusBar barStyle="light-content" backgroundColor={PINK_DARK} />
+
+      <LinearGradient
+        colors={HEADER_GRADIENT}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={[styles.header, { paddingTop: Math.max(insets.top, 12) + 8 }]}
+      >
         <Pressable
           style={styles.backButton}
           onPress={() => router.back()}
           accessibilityLabel="Go back"
         >
-          <Feather name="chevron-left" size={28} color={navy} />
+          <Feather name="chevron-left" size={24} color={WHITE} />
         </Pressable>
-        <Text style={styles.headerTitle}>ID card settings</Text>
-      </View>
+
+        <View style={styles.headerTextWrap}>
+          <Text style={styles.headerEyebrow}>CARD CUSTOMIZATION</Text>
+          <Text style={styles.headerTitle}>ID card settings</Text>
+        </View>
+      </LinearGradient>
 
       {loading ? (
         <View style={styles.loading}>
-          <ActivityIndicator size="large" color={navy} />
+          <ActivityIndicator size="large" color={PINK} />
           <Text style={styles.helper}>Loading your ID card settings...</Text>
         </View>
       ) : (
@@ -196,7 +225,7 @@ export default function StudentIdCardSettingsScreen() {
           <ScrollView
             contentContainerStyle={[
               styles.content,
-              { paddingBottom: Math.max(insets.bottom, 16) + 90 },
+              { paddingBottom: Math.max(insets.bottom, 16) + 92 },
             ]}
             showsVerticalScrollIndicator={false}
           >
@@ -227,8 +256,8 @@ export default function StudentIdCardSettingsScreen() {
                       {selected && (
                         <Feather
                           name="check-circle"
-                          size={24}
-                          color={navy}
+                          size={22}
+                          color={PINK}
                         />
                       )}
                     </View>
@@ -259,15 +288,15 @@ export default function StudentIdCardSettingsScreen() {
                     <Switch
                       value={settings[field.key]}
                       onValueChange={(value) => update(field.key, value)}
-                      trackColor={{ false: "#D7E0E7", true: navy }}
-                      thumbColor="#FFFFFF"
+                      trackColor={{ false: "#DDD6FE", true: PINK }}
+                      thumbColor={WHITE}
                     />
                   </View>
                 );
               })}
             </View>
-
           </ScrollView>
+
           <Pressable
             style={[
               styles.saveButton,
@@ -277,7 +306,7 @@ export default function StudentIdCardSettingsScreen() {
             disabled={saving}
           >
             {saving ? (
-              <ActivityIndicator color="#FFFFFF" />
+              <ActivityIndicator color={WHITE} />
             ) : (
               <Text style={styles.saveText}>Save settings</Text>
             )}
@@ -289,92 +318,124 @@ export default function StudentIdCardSettingsScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: background },
+  screen: { flex: 1, backgroundColor: BG },
   header: {
-    minHeight: 76,
+    minHeight: 74,
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-    paddingHorizontal: 18,
-    paddingBottom: 10,
-    backgroundColor: "#FFFFFF",
-    borderBottomWidth: 1,
-    borderBottomColor: "#E4EAF0",
+    paddingHorizontal: 16,
+    paddingBottom: 14,
+    borderBottomLeftRadius: 24,
+    borderBottomRightRadius: 24,
   },
-  backButton: { width: 36, height: 42, justifyContent: "center" },
-  headerTitle: { color: navy, fontSize: 22, fontWeight: "800" },
-  content: { padding: 20 },
+  backButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(255,255,255,0.18)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.26)",
+  },
+  headerTextWrap: { flex: 1 },
+  headerEyebrow: {
+    color: "#FFE0EC",
+    fontSize: 9,
+    fontWeight: "900",
+    letterSpacing: 1.4,
+  },
+  headerTitle: { color: WHITE, fontSize: 21, fontWeight: "900", marginTop: 1 },
+
+  content: { padding: 18 },
   loading: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12 },
-  sectionTitle: { color: navy, fontSize: 19, fontWeight: "800" },
+  sectionTitle: { color: NAVY, fontSize: 19, fontWeight: "900" },
   templates: { flexDirection: "row", gap: 12, marginTop: 14 },
   templateOption: {
     flex: 1,
     padding: 12,
     borderRadius: 22,
     borderWidth: 1.5,
-    borderColor: "#DCE5EC",
-    backgroundColor: "#FFFFFF",
+    borderColor: BORDER,
+    backgroundColor: WHITE,
   },
-  templateSelected: { borderWidth: 3, borderColor: navy, padding: 10.5 },
+  templateSelected: {
+    borderWidth: 2.5,
+    borderColor: PINK,
+    backgroundColor: "#FFFBFD",
+  },
   templateCanvas: {
-    height: 160,
+    height: 156,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#F1F5F8",
+    backgroundColor: BG,
     borderRadius: 17,
   },
-  templateCanvasHorizontal: { height: 160 },
+  templateCanvasHorizontal: { height: 156 },
   templateCard: {
     width: 74,
-    height: 136,
-    backgroundColor: "#FFFFFF",
+    height: 132,
+    backgroundColor: WHITE,
     borderWidth: 1,
-    borderColor: "#AAB8C3",
-    borderRadius: 9,
+    borderColor: "#E2D5F7",
+    borderRadius: 10,
     alignItems: "center",
     overflow: "hidden",
   },
-  templateCardHorizontal: { width: 166, height: 104 },
+  templateCardHorizontal: { width: 158, height: 100 },
   templateTop: {
     height: 22,
     width: "100%",
-    backgroundColor: navy,
   },
   templateTopHorizontal: { height: 18 },
   templatePhoto: {
     width: 29,
     height: 34,
-    borderRadius: 7,
-    backgroundColor: "#9EB4C0",
-    marginTop: 10,
+    borderRadius: 8,
+    backgroundColor: PINK_SOFT,
+    borderWidth: 1.5,
+    borderColor: PINK,
+    marginTop: 9,
   },
   templatePhotoHorizontal: {
     position: "absolute",
     left: 10,
     top: 24,
-    width: 30,
-    height: 38,
+    width: 28,
+    height: 36,
     marginTop: 0,
   },
-  templateLines: { alignItems: "center", gap: 4, marginTop: 8 },
+  templateLines: { alignItems: "center", gap: 4, marginTop: 7 },
+  templateLinesHorizontal: {
+    alignItems: "flex-start",
+    marginTop: 8,
+    marginLeft: 32,
+  },
+  templateLineAccent: {
+    width: 38,
+    height: 5,
+    borderRadius: 4,
+    backgroundColor: PINK_SOFT,
+  },
   templateLine: {
     width: 48,
     height: 5,
     borderRadius: 4,
-    backgroundColor: "#DCE5EC",
+    backgroundColor: LAVENDER,
   },
   templateLineShort: {
     width: 32,
     height: 5,
     borderRadius: 4,
-    backgroundColor: "#DCE5EC",
+    backgroundColor: LAVENDER,
   },
   templateBottom: {
     position: "absolute",
     bottom: 0,
     width: "100%",
-    height: 16,
-    backgroundColor: navy,
+    height: 15,
+    backgroundColor: PURPLE_DARK,
   },
   templateBottomHorizontal: { height: 12 },
   templateLabelRow: {
@@ -383,49 +444,55 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     marginTop: 11,
   },
-  templateTitle: { color: navy, fontSize: 16, fontWeight: "800" },
-  templateSubtitle: { color: "#637B90", fontSize: 12, marginTop: 2 },
-  fieldsHeading: { marginTop: 30 },
+  templateTitle: { color: NAVY, fontSize: 15.5, fontWeight: "900" },
+  templateSubtitle: { color: MUTED, fontSize: 11.5, fontWeight: "600", marginTop: 2 },
+
+  fieldsHeading: { marginTop: 28 },
   description: {
-    color: "#60788D",
-    fontSize: 14,
-    lineHeight: 21,
-    marginTop: 10,
+    color: MUTED,
+    fontSize: 13.5,
+    lineHeight: 20,
+    marginTop: 8,
     marginBottom: 14,
   },
   fieldsCard: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: WHITE,
     borderRadius: 22,
+    borderWidth: 1,
+    borderColor: BORDER,
     overflow: "hidden",
   },
   fieldRow: {
-    minHeight: 66,
+    minHeight: 62,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 17,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: "#E6ECF1",
+    borderBottomColor: BORDER,
   },
   fieldRowLast: { borderBottomWidth: 0 },
   fieldLabel: {
     flex: 1,
-    color: navy,
-    fontSize: 15,
-    fontWeight: "700",
+    color: NAVY,
+    fontSize: 14.5,
+    fontWeight: "800",
     paddingRight: 8,
   },
   saveButton: {
     position: "absolute",
-    left: 20,
-    right: 20,
+    left: 18,
+    right: 18,
     minHeight: 52,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 16,
-    backgroundColor: navy,
+    backgroundColor: PINK,
+    shadowColor: PURPLE_DARK,
+    shadowOpacity: 0.18,
+    shadowRadius: 8,
     elevation: 5,
   },
-  saveText: { color: "#FFFFFF", fontSize: 15, fontWeight: "800" },
-  helper: { color: "#718397", fontSize: 13 },
+  saveText: { color: WHITE, fontSize: 15, fontWeight: "900" },
+  helper: { color: MUTED, fontSize: 13, fontWeight: "600" },
 });

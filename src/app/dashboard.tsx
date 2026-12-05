@@ -1,4 +1,3 @@
-
 import React, {
   useCallback,
   useEffect,
@@ -11,7 +10,6 @@ import {
   Animated,
   Easing,
   Image,
-  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -21,7 +19,8 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { Feather } from "@expo/vector-icons";
+import { Feather, Ionicons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
 import { router, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -31,30 +30,31 @@ import FloatingTabBar from "../components/FloatingTabBar";
 import AppAlert, { type AppAlertType } from "../components/AppAlert";
 
 const C = {
-  purple: "#6D3BDB",
-  purpleDark: "#5125B8",
-  purpleLight: "#EEE7FF",
+  purple: "#611CD0",
+  purpleDark: "#44109D",
+  purpleBright: "#4C02F7",
+  purpleLight: "#EDE7FF",
   purplePale: "#F7F3FF",
-  blue: "#0EA5E9",
+  blue: "#0284C7",
   blueLight: "#E0F2FE",
-  background: "#F7F8FE",
+  background: "#F4F3FF",
   white: "#FFFFFF",
-  text: "#20243A",
-  muted: "#8993A7",
-  border: "#E9EAF3",
-  green: "#168568",
-  greenLight: "#E5F7EF",
+  text: "#241344",
+  muted: "#6B7280",
+  border: "#E8E3F5",
+  green: "#16845D",
+  greenLight: "#E7F8F0",
   gold: "#B7791F",
   goldLight: "#FFF5DA",
-  red: "#D14343",
-  redLight: "#FFF0F0",
+  red: "#D94356",
+  redLight: "#FFF0F2",
 };
 
-type IconName = React.ComponentProps<typeof Feather>["name"];
+type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
 
 type Action = {
   title: string;
-  icon: IconName;
+  icon: IoniconName;
   route?: string;
   color: string;
   iconColor: string;
@@ -118,57 +118,57 @@ const EMPTY_METRICS: Metrics = {
 
 const QUICK_ACTIONS: Action[] = [
   {
-    title: "Add student",
-    icon: "user-plus",
+    title: "Add Student",
+    icon: "person-add",
     route: "/students",
     color: C.purpleLight,
     iconColor: C.purple,
   },
   {
-    title: "Create batch",
-    icon: "layers",
-    route: "/batches",
-    color: C.blueLight,
-    iconColor: C.blue,
-  },
-  {
-    title: "Create class",
-    icon: "book-open",
-    route: "/classes",
-    color: C.purpleLight,
-    iconColor: C.purple,
-  },
-  {
-    title: "Exam / Test",
-    icon: "clipboard",
-    route: "/exams",
-    color: C.blueLight,
-    iconColor: C.blue,
-  },
-  {
-    title: "Create subject",
-    icon: "book",
-    route: "/subjects",
-    color: C.blueLight,
-    iconColor: C.blue,
-  },
-  {
-    title: "Assign subject",
-    icon: "user-check",
-    route: "/assign-subject",
+    title: "Collect Fees",
+    icon: "cash",
+    route: "/fees",
     color: C.greenLight,
     iconColor: C.green,
   },
   {
-    title: "Timetable management",
-    icon: "calendar",
+    title: "Attendance",
+    icon: "checkmark-done-circle",
+    route: "/attendance",
+    color: "#E0F2FE",
+    iconColor: "#0284C7",
+  },
+  {
+    title: "Create Batch",
+    icon: "layers",
+    route: "/batches",
+    color: "#F3E8FF",
+    iconColor: "#7E22CE",
+  },
+  {
+    title: "Create Class",
+    icon: "school",
+    route: "/classes",
+    color: "#E0E7FF",
+    iconColor: "#4338CA",
+  },
+  {
+    title: "Exam / Test",
+    icon: "document-text",
+    route: "/exams",
+    color: "#FFE4E6",
+    iconColor: "#E11D48",
+  },
+  {
+    title: "Timetable",
+    icon: "time",
     route: "/timetable-management",
     color: C.purpleLight,
     iconColor: C.purple,
   },
   {
-    title: "View timetable",
-    icon: "printer",
+    title: "Print Schedule",
+    icon: "print",
     route: "/timetable-view",
     color: C.goldLight,
     iconColor: C.gold,
@@ -178,93 +178,101 @@ const QUICK_ACTIONS: Action[] = [
 const INSTITUTE_ACTIONS: Action[] = [
   {
     title: "Teacher / Staff",
-    icon: "briefcase",
+    icon: "people",
     route: "/teacher",
-    color: C.blueLight,
-    iconColor: C.blue,
+    color: "#E0F2FE",
+    iconColor: "#0284C7",
   },
-{
-    title: "Notifications",
-    icon: "bell",
+  {
+    title: "Subjects",
+    icon: "bookmarks",
+    route: "/subjects",
+    color: "#E0E7FF",
+    iconColor: "#4338CA",
+  },
+  {
+    title: "Assign Subject",
+    icon: "git-branch",
+    route: "/assign-subject",
+    color: C.greenLight,
+    iconColor: C.green,
+  },
+  {
+    title: "Books Library",
+    icon: "library",
+    route: "/books",
+    color: "#EEF2FF",
+    iconColor: "#4F46E5",
+  },
+  {
+    title: "Notices",
+    icon: "megaphone",
     route: "/notices",
     color: C.purpleLight,
     iconColor: C.purple,
   },
   {
-    title: "Notification settings",
-    icon: "bell",
+    title: "Push Settings",
+    icon: "notifications",
     route: "/notification-settings",
-    color: C.purplePale,
-    iconColor: C.purpleDark,
+    color: "#F3E8FF",
+    iconColor: "#7E22CE",
   },
   {
-    title: "Study material",
-    icon: "book-open",
-    color: C.blueLight,
-    iconColor: C.blue,
-  },
-  {
-    title: "Team",
-    icon: "users",
-    route: "/team",
-    color: C.purpleLight,
-    iconColor: C.purple,
+    title: "WhatsApp Groups",
+    icon: "logo-whatsapp",
+    route: "/whatsapp-groups",
+    color: "#E7F8ED",
+    iconColor: "#16A34A",
   },
   {
     title: "Birthdays",
     icon: "gift",
     route: "/birthdays",
     color: "#FCE7F3",
-    iconColor: "#C2185B",
-  },
-  {
-    title: "Reports",
-    icon: "bar-chart-2",
-    color: C.goldLight,
-    iconColor: C.gold,
-  },
-  {
-    title: "Repair teacher",
-    icon: "tool",
-    route: "/repair-teacher",
-    color: C.purpleLight,
-    iconColor: C.purple,
+    iconColor: "#DB2777",
   },
   {
     title: "Expenses",
-    icon: "dollar-sign",
+    icon: "receipt",
     route: "/expenses",
-    color: C.greenLight,
-    iconColor: C.green,
+    color: "#FEF3C7",
+    iconColor: "#D97706",
   },
   {
-    title: "Staff salary",
-    icon: "credit-card",
+    title: "Staff Salary",
+    icon: "card",
     route: "/staff-salary",
-    color: C.blueLight,
-    iconColor: C.blue,
+    color: "#CCFBF1",
+    iconColor: "#0D9488",
   },
   {
     title: "Wallet",
-    icon: "credit-card",
+    icon: "wallet",
     route: "/wallet",
     color: C.purpleLight,
     iconColor: C.purple,
   },
   {
-    title: "Books",
-    icon: "book",
-    route: "/books",
-    color: C.blueLight,
-    iconColor: C.blue,
+    title: "Reports",
+    icon: "bar-chart",
+    color: C.goldLight,
+    iconColor: C.gold,
   },
   {
-  title: "WhatsApp Groups",
-  icon: "message-circle",
-  route: "/whatsapp-groups",
-  color: "#E5F7EF",
-  iconColor: "#168568",
-},
+    title: "Team Access",
+    icon: "shield-checkmark",
+    route: "/team",
+    color: "#E0F2FE",
+    iconColor: "#0369A1",
+  },
+  {
+    title: "Repair Teacher",
+    icon: "construct",
+    route: "/repair-teacher",
+    color: "#F1F5F9",
+    iconColor: "#475569",
+  },
 ];
 
 function formatRupees(value: number) {
@@ -275,52 +283,30 @@ function dateString(date: Date) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
-
   return `${year}-${month}-${day}`;
 }
 
-function safeAmount(
-  value: number | string | null | undefined,
-): number {
+function safeAmount(value: number | string | null | undefined): number {
   const amount = Number(value ?? 0);
-
   return Number.isFinite(amount) ? Math.max(0, amount) : 0;
 }
 
 function sumPayments(rows: FeePayment[]) {
-  return rows.reduce(
-    (sum, row) => sum + safeAmount(row.amount_paid),
-    0,
-  );
+  return rows.reduce((sum, row) => sum + safeAmount(row.amount_paid), 0);
 }
 
 function parseDate(value: string): Date {
   const [year, month, day] = value.slice(0, 10).split("-").map(Number);
-
   return new Date(year, month - 1, day);
 }
 
-function dueDateForMonth(
-  year: number,
-  month: number,
-  day: number,
-): Date {
+function dueDateForMonth(year: number, month: number, day: number): Date {
   const lastDay = new Date(year, month + 1, 0).getDate();
-
-  return new Date(
-    year,
-    month,
-    Math.min(Math.max(day, 1), lastDay),
-  );
+  return new Date(year, month, Math.min(Math.max(day, 1), lastDay));
 }
 
 function addBillingMonths(date: Date, months: number): Date {
-  const target = new Date(
-    date.getFullYear(),
-    date.getMonth() + months,
-    1,
-  );
-
+  const target = new Date(date.getFullYear(), date.getMonth() + months, 1);
   return dueDateForMonth(
     target.getFullYear(),
     target.getMonth(),
@@ -328,11 +314,6 @@ function addBillingMonths(date: Date, months: number): Date {
   );
 }
 
-/**
- * Generates the same billing periods as Fees Management.
- * Periods are matched using the fee assignment ID and exact
- * billing period start/end dates.
- */
 function getBillingPeriods(
   fee: StudentFee,
   student: FeeStudent,
@@ -351,7 +332,6 @@ function getBillingPeriods(
 
   if (fee.fee_frequency === "one_time") {
     const admissionDate = dateString(admission);
-
     return [
       {
         start: admissionDate,
@@ -381,7 +361,6 @@ function getBillingPeriods(
     billingDay,
   );
 
-  // If admission occurs after the billing day, use the next cycle.
   if (due < admission) {
     due = addBillingMonths(due, interval);
   }
@@ -390,7 +369,6 @@ function getBillingPeriods(
   const periods: BillingPeriod[] = [];
   let guard = 0;
 
-  // Include periods due up to today.
   while (due <= today && guard < 240) {
     periods.push({
       start: dateString(periodStart),
@@ -403,7 +381,6 @@ function getBillingPeriods(
     guard++;
   }
 
-  // Match Fees Management by including the next upcoming period.
   if (guard < 240) {
     periods.push({
       start: dateString(periodStart),
@@ -415,13 +392,6 @@ function getBillingPeriods(
   return periods;
 }
 
-/**
- * Calculates pending fees using the same billing-period model
- * as Fees Management.
- *
- * Each period is calculated independently:
- * balance = max(0, fee amount - total payments for that period).
- */
 function calculatePendingFees(
   fees: StudentFee[],
   students: FeeStudent[],
@@ -442,7 +412,6 @@ function calculatePendingFees(
     ].join("|");
 
     const existing = paymentsByPeriod.get(key) ?? [];
-
     existing.push(payment);
     paymentsByPeriod.set(key, existing);
   }
@@ -452,12 +421,7 @@ function calculatePendingFees(
   for (const fee of fees) {
     const student = studentsById.get(fee.student_id);
 
-    if (!student || !student.admission_date) {
-      continue;
-    }
-
-    // Use the same active-student rule as the dashboard.
-    if (student.status !== "active") {
+    if (!student || !student.admission_date || student.status !== "active") {
       continue;
     }
 
@@ -465,14 +429,8 @@ function calculatePendingFees(
     const amountDue = safeAmount(fee.fee_amount);
 
     for (const period of periods) {
-      const key = [
-        fee.id,
-        period.start,
-        period.end,
-      ].join("|");
-
+      const key = [fee.id, period.start, period.end].join("|");
       const periodPayments = paymentsByPeriod.get(key) ?? [];
-
       const paid = periodPayments.reduce(
         (sum, payment) => sum + safeAmount(payment.amount_paid),
         0,
@@ -489,10 +447,7 @@ function openSection(title: string, route?: string) {
   if (route) {
     router.navigate(route as never);
   } else {
-    Alert.alert(
-      title,
-      `${title} is not connected to a screen yet.`,
-    );
+    Alert.alert(title, `${title} is not connected to a screen yet.`);
   }
 }
 
@@ -524,36 +479,26 @@ function SkeletonBlock({
     );
 
     animation.start();
-
     return () => animation.stop();
   }, [opacity]);
 
   return (
-    <Animated.View
-      style={[
-        styles.skeletonBlock,
-        { width, height, opacity },
-      ]}
-    />
+    <Animated.View style={[styles.skeletonBlock, { width, height, opacity }]} />
   );
 }
 
 function MetricSkeleton() {
   return (
-    <View style={styles.metricSkeletonCard}>
-      <View style={styles.metricSkeletonHalf}>
-        <SkeletonBlock width="70%" height={14} />
-        <SkeletonBlock width="82%" height={29} />
-        <SkeletonBlock width="55%" height={10} />
-      </View>
-
-      <View style={styles.summaryDivider} />
-
-      <View style={styles.metricSkeletonHalf}>
-        <SkeletonBlock width="75%" height={14} />
-        <SkeletonBlock width="45%" height={29} />
-        <SkeletonBlock width="68%" height={10} />
-      </View>
+    <View style={styles.heroGrid}>
+      {[0, 1].map((item) => (
+        <View key={item} style={styles.heroCard}>
+          <SkeletonBlock width="65%" height={14} />
+          <View style={{ height: 14 }} />
+          <SkeletonBlock width="80%" height={28} />
+          <View style={{ height: 10 }} />
+          <SkeletonBlock width="55%" height={11} />
+        </View>
+      ))}
     </View>
   );
 }
@@ -574,24 +519,19 @@ function AnimatedCard({
   const animateTo = (toValue: number) => {
     Animated.spring(scale, {
       toValue,
-      speed: 24,
+      speed: 26,
       bounciness: 4,
       useNativeDriver: true,
     }).start();
   };
 
   return (
-    <Animated.View
-      style={[
-        style,
-        { transform: [{ scale }] },
-      ]}
-    >
+    <Animated.View style={[style, { transform: [{ scale }] }]}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
         onPress={onPress}
-        onPressIn={() => animateTo(0.975)}
+        onPressIn={() => animateTo(0.96)}
         onPressOut={() => animateTo(1)}
         style={styles.pressableFill}
       >
@@ -614,259 +554,194 @@ export default function DashboardScreen() {
     message: string;
   } | null>(null);
 
+  // Responsive grid calculations without space-between trailing row gaps
   const contentPadding = 16;
   const cardPadding = 14;
   const tileGap = 10;
+  const tileAreaWidth = width - contentPadding * 2 - (cardPadding + 1) * 2;
 
-  const tileAreaWidth =
-    width -
-    contentPadding * 2 -
-    (cardPadding + 1) * 2;
-
-  const tileWidth = Math.max(
-    88,
-    (tileAreaWidth - tileGap * 2) / 3,
+  const manageColumns = width >= 680 ? 4 : 3;
+  const manageTileWidth = Math.floor(
+    (tileAreaWidth - tileGap * (manageColumns - 1)) / manageColumns,
   );
 
-  const quickTileWidth = Math.max(
-    60,
-    (tileAreaWidth - tileGap * 3) / 4,
+  const quickColumns = 4;
+  const quickGap = 8;
+  const quickTileWidth = Math.floor(
+    (tileAreaWidth - quickGap * (quickColumns - 1)) / quickColumns,
   );
 
-  const quickActions = useMemo(
-    () => QUICK_ACTIONS,
-    [],
-  );
+  const quickActions = useMemo(() => QUICK_ACTIONS, []);
+  const instituteActions = useMemo(() => INSTITUTE_ACTIONS, []);
 
-  const instituteActions = useMemo(
-    () => INSTITUTE_ACTIONS,
-    [],
-  );
+  const loadDashboard = useCallback(async (showLoader = true) => {
+    if (showLoader) setLoading(true);
+    setAlert(null);
 
-  const loadDashboard = useCallback(
-    async (showLoader = true) => {
-      if (showLoader) {
-        setLoading(true);
+    try {
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+
+      if (authError) throw authError;
+
+      if (!user) {
+        router.replace("/login" as never);
+        return;
       }
 
-      setAlert(null);
+      const { data: memberships, error: membershipError } = await supabase
+        .from("institute_members")
+        .select("institute_id")
+        .eq("user_id", user.id)
+        .limit(2);
 
-      try {
-        const {
-          data: { user },
-          error: authError,
-        } = await supabase.auth.getUser();
+      if (membershipError) throw membershipError;
 
-        if (authError) {
-          throw authError;
-        }
-
-        if (!user) {
-          router.replace("/login" as never);
-          return;
-        }
-
-        const {
-          data: memberships,
-          error: membershipError,
-        } = await supabase
-          .from("institute_members")
-          .select("institute_id")
-          .eq("user_id", user.id)
-          .limit(2);
-
-        if (membershipError) {
-          throw membershipError;
-        }
-
-        if (!memberships?.length) {
-          setMetrics(EMPTY_METRICS);
-
-          setAlert({
-            type: "error",
-            message:
-              "No institute is linked to this account. Contact your institute administrator.",
-          });
-
-          return;
-        }
-
-        if (memberships.length > 1) {
-          setMetrics(EMPTY_METRICS);
-
-          setAlert({
-            type: "error",
-            message:
-              "This account is linked to multiple institutes. An institute selection is required.",
-          });
-
-          return;
-        }
-
-        const instituteId = memberships[0].institute_id;
-        const now = new Date();
-        const today = dateString(now);
-
-        const monthStart = dateString(
-          new Date(
-            now.getFullYear(),
-            now.getMonth(),
-            1,
-          ),
-        );
-
-        const nextMonthStart = dateString(
-          new Date(
-            now.getFullYear(),
-            now.getMonth() + 1,
-            1,
-          ),
-        );
-
-        const [
-          studentsResult,
-          batchesResult,
-          attendanceResult,
-          feesResult,
-          feeStudentsResult,
-        ] = await Promise.all([
-          supabase
-            .from("institute_students")
-            .select("id", {
-              count: "exact",
-              head: true,
-            })
-            .eq("institute_id", instituteId)
-            .eq("status", "active"),
-
-          supabase
-            .from("institute_batches")
-            .select("id", {
-              count: "exact",
-              head: true,
-            })
-            .eq("institute_id", instituteId)
-            .eq("is_active", true),
-
-          supabase
-            .from("institute_attendance_records")
-            .select("id,status")
-            .eq("institute_id", instituteId)
-            .eq("attendance_date", today),
-
-          supabase
-            .from("institute_student_fees")
-            .select(
-              "id,student_id,fee_frequency,fee_amount,billing_day",
-            )
-            .eq("institute_id", instituteId),
-
-          supabase
-            .from("institute_students")
-            .select("id,admission_date,status")
-            .eq("institute_id", instituteId),
-        ]);
-
-        const queryError = [
-          studentsResult.error,
-          batchesResult.error,
-          attendanceResult.error,
-          feesResult.error,
-          feeStudentsResult.error,
-        ].find(Boolean);
-
-        if (queryError) {
-          throw queryError;
-        }
-
-        const fees: StudentFee[] =
-          (feesResult.data ?? []) as StudentFee[];
-
-        const feeStudents: FeeStudent[] =
-          (feeStudentsResult.data ?? []) as FeeStudent[];
-
-        const feeIds = fees.map((fee) => fee.id);
-
-        let paymentRows: FeePayment[] = [];
-
-        if (feeIds.length > 0) {
-          const {
-            data,
-            error,
-          } = await supabase
-            .from("institute_fee_payments")
-            .select(
-              "student_fee_id,billing_period_start,billing_period_end,amount_due,amount_paid,payment_date",
-            )
-            .eq("institute_id", instituteId)
-            .in("student_fee_id", feeIds);
-
-          if (error) {
-            throw error;
-          }
-
-          paymentRows = (data ?? []) as FeePayment[];
-        }
-
-        const todayAttendance =
-          attendanceResult.data ?? [];
-
-        const present = todayAttendance.filter(
-          (row) =>
-            row.status === "present" ||
-            row.status === "late",
-        ).length;
-
-        const todaysPayments = paymentRows.filter(
-          (row) => row.payment_date === today,
-        );
-
-        const monthlyPayments = paymentRows.filter(
-          (row) =>
-            row.payment_date !== null &&
-            row.payment_date >= monthStart &&
-            row.payment_date < nextMonthStart,
-        );
-
-        const todayCollection =
-          sumPayments(todaysPayments);
-
-        const monthCollection =
-          sumPayments(monthlyPayments);
-
-        const pendingFees = calculatePendingFees(
-          fees,
-          feeStudents,
-          paymentRows,
-          now,
-        );
-
-        setMetrics({
-          todayCollection,
-          present,
-          attendanceTotal: todayAttendance.length,
-          pendingFees,
-          students: studentsResult.count ?? 0,
-          batches: batchesResult.count ?? 0,
-          monthCollection,
-        });
-      } catch (error) {
-        const message =
-          error instanceof Error
-            ? error.message
-            : "Unable to load dashboard data.";
-
+      if (!memberships?.length) {
+        setMetrics(EMPTY_METRICS);
         setAlert({
           type: "error",
-          message,
+          message:
+            "No institute is linked to this account. Contact your institute administrator.",
         });
-      } finally {
-        setLoading(false);
-        setRefreshing(false);
+        return;
       }
-    },
-    [],
-  );
+
+      if (memberships.length > 1) {
+        setMetrics(EMPTY_METRICS);
+        setAlert({
+          type: "error",
+          message:
+            "This account is linked to multiple institutes. An institute selection is required.",
+        });
+        return;
+      }
+
+      const instituteId = memberships[0].institute_id;
+      const now = new Date();
+      const today = dateString(now);
+
+      const monthStart = dateString(
+        new Date(now.getFullYear(), now.getMonth(), 1),
+      );
+      const nextMonthStart = dateString(
+        new Date(now.getFullYear(), now.getMonth() + 1, 1),
+      );
+
+      const [
+        studentsResult,
+        batchesResult,
+        attendanceResult,
+        feesResult,
+        feeStudentsResult,
+      ] = await Promise.all([
+        supabase
+          .from("institute_students")
+          .select("id", { count: "exact", head: true })
+          .eq("institute_id", instituteId)
+          .eq("status", "active"),
+
+        supabase
+          .from("institute_batches")
+          .select("id", { count: "exact", head: true })
+          .eq("institute_id", instituteId)
+          .eq("is_active", true),
+
+        supabase
+          .from("institute_attendance_records")
+          .select("id,status")
+          .eq("institute_id", instituteId)
+          .eq("attendance_date", today),
+
+        supabase
+          .from("institute_student_fees")
+          .select("id,student_id,fee_frequency,fee_amount,billing_day")
+          .eq("institute_id", instituteId),
+
+        supabase
+          .from("institute_students")
+          .select("id,admission_date,status")
+          .eq("institute_id", instituteId),
+      ]);
+
+      const queryError = [
+        studentsResult.error,
+        batchesResult.error,
+        attendanceResult.error,
+        feesResult.error,
+        feeStudentsResult.error,
+      ].find(Boolean);
+
+      if (queryError) throw queryError;
+
+      const fees: StudentFee[] = (feesResult.data ?? []) as StudentFee[];
+      const feeStudents: FeeStudent[] = (feeStudentsResult.data ??
+        []) as FeeStudent[];
+      const feeIds = fees.map((fee) => fee.id);
+
+      let paymentRows: FeePayment[] = [];
+
+      if (feeIds.length > 0) {
+        const { data, error } = await supabase
+          .from("institute_fee_payments")
+          .select(
+            "student_fee_id,billing_period_start,billing_period_end,amount_due,amount_paid,payment_date",
+          )
+          .eq("institute_id", instituteId)
+          .in("student_fee_id", feeIds);
+
+        if (error) throw error;
+        paymentRows = (data ?? []) as FeePayment[];
+      }
+
+      const todayAttendance = attendanceResult.data ?? [];
+      const present = todayAttendance.filter(
+        (row) => row.status === "present" || row.status === "late",
+      ).length;
+
+      const todaysPayments = paymentRows.filter(
+        (row) => row.payment_date === today,
+      );
+
+      const monthlyPayments = paymentRows.filter(
+        (row) =>
+          row.payment_date !== null &&
+          row.payment_date >= monthStart &&
+          row.payment_date < nextMonthStart,
+      );
+
+      const todayCollection = sumPayments(todaysPayments);
+      const monthCollection = sumPayments(monthlyPayments);
+      const pendingFees = calculatePendingFees(
+        fees,
+        feeStudents,
+        paymentRows,
+        now,
+      );
+
+      setMetrics({
+        todayCollection,
+        present,
+        attendanceTotal: todayAttendance.length,
+        pendingFees,
+        students: studentsResult.count ?? 0,
+        batches: batchesResult.count ?? 0,
+        monthCollection,
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Unable to load dashboard data.";
+
+      setAlert({ type: "error", message });
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
@@ -881,9 +756,7 @@ export default function DashboardScreen() {
 
   const attendancePercent =
     metrics.attendanceTotal > 0
-      ? Math.round(
-          (metrics.present / metrics.attendanceTotal) * 100,
-        )
+      ? Math.round((metrics.present / metrics.attendanceTotal) * 100)
       : 0;
 
   return (
@@ -899,11 +772,17 @@ export default function DashboardScreen() {
       {alert ? (
         <View style={styles.alertWrap}>
           <AppAlert
-  visible={!!alert}
-  title={alert.type === "error" ? "Error" : alert.type === "success" ? "Success" : "Notice"}
-  type={alert.type}
-  message={alert.message}
-/>
+            visible={!!alert}
+            title={
+              alert.type === "error"
+                ? "Error"
+                : alert.type === "success"
+                  ? "Success"
+                  : "Notice"
+            }
+            type={alert.type}
+            message={alert.message}
+          />
         </View>
       ) : null}
 
@@ -923,7 +802,7 @@ export default function DashboardScreen() {
           />
         }
       >
-        {/* Only the database-driven metric cards use skeletons. */}
+        {/* Overview KPI Section */}
         {loading ? (
           <>
             <MetricSkeleton />
@@ -942,53 +821,94 @@ export default function DashboardScreen() {
           </>
         ) : (
           <>
-            <View style={styles.summaryCard}>
-              <View style={styles.summaryHalf}>
-                <View style={styles.summaryHeading}>
-                  <View style={[styles.smallIcon, { backgroundColor: C.greenLight }]}>
-                    <Feather name="dollar-sign" size={17} color={C.green} />
+            {/* Two Split Hero Cards */}
+            <View style={styles.heroGrid}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => openSection("Today's collection", "/fees")}
+                style={({ pressed }) => [
+                  styles.heroCard,
+                  pressed && { opacity: 0.92 },
+                ]}
+              >
+                <View style={styles.heroTopRow}>
+                  <View
+                    style={[
+                      styles.heroIconBadge,
+                      { backgroundColor: C.greenLight },
+                    ]}
+                  >
+                    <Ionicons name="cash" size={18} color={C.green} />
                   </View>
-                  <Text style={styles.summaryLabel} numberOfLines={2}>
-                    Today's collection
-                  </Text>
+                  <View
+                    style={[styles.heroPill, { backgroundColor: C.greenLight }]}
+                  >
+                    <Text style={[styles.heroPillText, { color: C.green }]}>
+                      TODAY
+                    </Text>
+                  </View>
                 </View>
+
                 <Text
-                  style={[styles.summaryAmount, { color: C.green }]}
+                  style={[styles.heroAmount, { color: C.green }]}
                   numberOfLines={1}
                   adjustsFontSizeToFit
                 >
                   {formatRupees(metrics.todayCollection)}
                 </Text>
-                <Text style={styles.summaryCaption}>Collected today</Text>
-              </View>
 
-              <View style={styles.summaryDivider} />
+                <Text style={styles.heroLabel}>Today's Collection</Text>
+                <Text style={styles.heroSub}>Fee receipts logged</Text>
+              </Pressable>
 
               <Pressable
                 accessibilityRole="button"
-                onPress={() => openSection("Today's attendance", "/attendance")}
-                style={styles.summaryHalf}
+                onPress={() =>
+                  openSection("Today's attendance", "/attendance")
+                }
+                style={({ pressed }) => [
+                  styles.heroCard,
+                  pressed && { opacity: 0.92 },
+                ]}
               >
-                <View style={styles.summaryHeading}>
-                  <View style={[styles.smallIcon, { backgroundColor: C.purpleLight }]}>
-                    <Feather name="calendar" size={17} color={C.purple} />
+                <View style={styles.heroTopRow}>
+                  <View
+                    style={[
+                      styles.heroIconBadge,
+                      { backgroundColor: C.purpleLight },
+                    ]}
+                  >
+                    <Ionicons
+                      name="checkmark-done-circle"
+                      size={19}
+                      color={C.purple}
+                    />
                   </View>
-                  <Text style={styles.summaryLabel} numberOfLines={2}>
-                    Today's attendance
+                  <View
+                    style={[
+                      styles.heroPill,
+                      { backgroundColor: C.purpleLight },
+                    ]}
+                  >
+                    <Text style={[styles.heroPillText, { color: C.purple }]}>
+                      {attendancePercent}%
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.heroCountRow}>
+                  <Text style={styles.heroCount}>{metrics.present}</Text>
+                  <Text style={styles.heroDenominator}>
+                    / {metrics.attendanceTotal}
                   </Text>
                 </View>
-                <View style={styles.summaryValueRow}>
-                  <Text style={styles.summaryCount}>{metrics.present}</Text>
-                  <Text style={styles.summaryDetail}>
-                    present · {attendancePercent}%
-                  </Text>
-                </View>
-                <Text style={styles.summaryCaption}>
-                  Attendance recorded today
-                </Text>
+
+                <Text style={styles.heroLabel}>Students Present</Text>
+                <Text style={styles.heroSub}>Tap to mark attendance</Text>
               </Pressable>
             </View>
 
+            {/* 3-Column Pulse Strip */}
             <View style={styles.secondarySummaryCard}>
               <Pressable
                 style={styles.secondarySummaryItem}
@@ -996,7 +916,7 @@ export default function DashboardScreen() {
                 accessibilityRole="button"
               >
                 <View style={styles.metricIconRow}>
-                  <Feather name="clock" size={16} color={C.gold} />
+                  <Ionicons name="hourglass" size={14} color={C.gold} />
                   <Text style={styles.summaryLabel} numberOfLines={1}>
                     Pending
                   </Text>
@@ -1008,6 +928,7 @@ export default function DashboardScreen() {
                 >
                   {formatRupees(metrics.pendingFees)}
                 </Text>
+                <Text style={styles.pulseHint}>Due fees</Text>
               </Pressable>
 
               <View style={styles.secondaryDivider} />
@@ -1018,25 +939,31 @@ export default function DashboardScreen() {
                 accessibilityRole="button"
               >
                 <View style={styles.metricIconRow}>
-                  <Feather name="users" size={16} color={C.purple} />
+                  <Ionicons name="people" size={14} color={C.purple} />
                   <Text style={styles.summaryLabel} numberOfLines={1}>
                     Students
                   </Text>
                 </View>
                 <Text style={styles.secondaryCount}>{metrics.students}</Text>
+                <Text style={styles.pulseHint}>
+                  {metrics.batches}{" "}
+                  {metrics.batches === 1 ? "batch" : "batches"}
+                </Text>
               </Pressable>
 
               <View style={styles.secondaryDivider} />
 
               <Pressable
                 style={styles.secondarySummaryItem}
-                onPress={() => openSection("This month's collection", "/fees")}
+                onPress={() =>
+                  openSection("This month's collection", "/fees")
+                }
                 accessibilityRole="button"
               >
                 <View style={styles.metricIconRow}>
-                  <Feather name="trending-up" size={16} color={C.green} />
+                  <Ionicons name="trending-up" size={14} color={C.green} />
                   <Text style={styles.summaryLabel} numberOfLines={1}>
-                    This month
+                    This Month
                   </Text>
                 </View>
                 <Text
@@ -1046,26 +973,30 @@ export default function DashboardScreen() {
                 >
                   {formatRupees(metrics.monthCollection)}
                 </Text>
+                <Text style={styles.pulseHint}>Total revenue</Text>
               </Pressable>
             </View>
           </>
         )}
 
-        {/* Static actions remain visible during database loading. */}
+        {/* Quick Actions (4-Column Grid) */}
         <View style={styles.sectionCard}>
           <View style={styles.sectionHeadingRow}>
             <View>
               <Text style={styles.sectionTitle}>Quick actions</Text>
               <Text style={styles.sectionSubtitle}>
-                Shortcuts to everyday tasks
+                One-tap shortcuts for daily operations
               </Text>
             </View>
-            <View style={styles.sectionAccent}>
-              <Feather name="zap" size={17} color={C.purple} />
-            </View>
+            <LinearGradient
+              colors={[C.purple, C.purpleBright]}
+              style={styles.sectionAccent}
+            >
+              <Ionicons name="flash" size={17} color={C.white} />
+            </LinearGradient>
           </View>
 
-          <View style={styles.quickActionsRow}>
+          <View style={[styles.quickActionsRow, { gap: quickGap }]}>
             {quickActions.map((item) => (
               <AnimatedCard
                 key={item.title}
@@ -1084,9 +1015,12 @@ export default function DashboardScreen() {
                     { backgroundColor: item.color },
                   ]}
                 >
-                  <Feather name={item.icon} size={19} color={item.iconColor} />
+                  <Ionicons name={item.icon} size={20} color={item.iconColor} />
                 </View>
-                <Text style={[styles.tileTitle, styles.quickActionTitle]}>
+                <Text
+                  style={[styles.tileTitle, styles.quickActionTitle]}
+                  numberOfLines={2}
+                >
                   {item.title}
                 </Text>
               </AnimatedCard>
@@ -1094,20 +1028,23 @@ export default function DashboardScreen() {
           </View>
         </View>
 
+        {/* Manage Institute (3-Column Grid) */}
         <View style={styles.sectionCard}>
           <View style={styles.sectionHeadingRow}>
             <View>
               <Text style={styles.sectionTitle}>Manage institute</Text>
               <Text style={styles.sectionSubtitle}>
-                Your institute, all in one place
+                Academics, staff, communication & finance
               </Text>
             </View>
-            <View style={[styles.sectionAccent, { backgroundColor: C.blueLight }]}>
-              <Feather name="grid" size={17} color={C.blue} />
+            <View
+              style={[styles.sectionAccent, { backgroundColor: C.blueLight }]}
+            >
+              <Ionicons name="grid" size={17} color={C.blue} />
             </View>
           </View>
 
-          <View style={styles.tilesGrid}>
+          <View style={[styles.tilesGrid, { gap: tileGap }]}>
             {instituteActions.map((item) => (
               <AnimatedCard
                 key={item.title}
@@ -1116,46 +1053,51 @@ export default function DashboardScreen() {
                 style={[
                   styles.tile,
                   styles.manageTile,
-                  { width: tileWidth, backgroundColor: C.white },
+                  { width: manageTileWidth, backgroundColor: C.white },
                 ]}
               >
-                <View style={[styles.tileIcon, { backgroundColor: item.color }]}>
-                  <Feather name={item.icon} size={25} color={item.iconColor} />
+                <View
+                  style={[
+                    styles.tileIcon,
+                    {
+                      backgroundColor: item.color,
+                      borderColor: `${item.iconColor}22`,
+                    },
+                  ]}
+                >
+                  <Ionicons name={item.icon} size={24} color={item.iconColor} />
                 </View>
-                <Text style={styles.tileTitle}>{item.title}</Text>
+                <Text style={styles.tileTitle} numberOfLines={2}>
+                  {item.title}
+                </Text>
               </AnimatedCard>
             ))}
           </View>
         </View>
 
+        {/* Brand Footer */}
         <View style={styles.footerWrap}>
-  <View style={styles.footerBrandRow}>
-    <View style={styles.footerLogoContainer}>
-      <Image
-        source={require("../../assets/images/icon.png")}
-        style={styles.footerLogoImage}
-        resizeMode="contain"
-        accessibilityLabel="GyanDeep Academy logo"
-      />
-    </View>
-  </View>
+          <View style={styles.footerBrandRow}>
+            <View style={styles.footerLogoContainer}>
+              <Image
+                source={require("../../assets/images/icon.png")}
+                style={styles.footerLogoImage}
+                resizeMode="contain"
+                accessibilityLabel="GyanDeep Academy logo"
+              />
+            </View>
+          </View>
 
-  <Text style={styles.footerBrand}>GyanDeep Academy</Text>
+          <Text style={styles.footerBrand}>GyanDeep Academy</Text>
+          <Text style={styles.footerSubtitle}>Coaching Management System</Text>
 
-  <Text style={styles.footerSubtitle}>
-    Coaching Management System
-  </Text>
+          <View style={styles.footerDivider} />
 
-  <View style={styles.footerDivider} />
-
-  <Text style={styles.footer}>
-    Learn Today, Lead Tomorrow
-  </Text>
-
-  <Text style={styles.footerCopyright}>
-    © {new Date().getFullYear()} GyanDeep Academy
-  </Text>
-</View>
+          <Text style={styles.footer}>Learn Today, Lead Tomorrow</Text>
+          <Text style={styles.footerCopyright}>
+            © {new Date().getFullYear()} GyanDeep Academy
+          </Text>
+        </View>
       </ScrollView>
 
       <FloatingTabBar />
@@ -1182,103 +1124,102 @@ const styles = StyleSheet.create({
     paddingTop: 8,
   },
 
-  summaryCard: {
+  // Hero Split KPI Cards
+  heroGrid: {
+    flexDirection: "row",
+    gap: 11,
+  },
+  heroCard: {
+    flex: 1,
     backgroundColor: C.white,
-    borderRadius: 25,
+    borderRadius: 22,
     borderWidth: 1,
     borderColor: C.border,
-    paddingVertical: 18,
-    paddingHorizontal: 14,
-    minHeight: 142,
-    flexDirection: "row",
-    alignItems: "stretch",
+    padding: 15,
     shadowColor: C.purpleDark,
     shadowOffset: { width: 0, height: 5 },
     shadowOpacity: 0.055,
-    shadowRadius: 14,
+    shadowRadius: 12,
     elevation: 2,
   },
-  summaryHalf: {
-    flex: 1,
-    justifyContent: "center",
-    minWidth: 0,
-    paddingHorizontal: 3,
-  },
-  summaryHeading: {
+  heroTopRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
-    minWidth: 0,
+    justifyContent: "space-between",
+    marginBottom: 14,
   },
-  smallIcon: {
-    width: 31,
-    height: 31,
-    borderRadius: 11,
+  heroIconBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
   },
-  summaryLabel: {
-    flexShrink: 1,
-    color: C.muted,
-    fontSize: 11,
-    fontWeight: "700",
+  heroPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
   },
-  summaryAmount: {
-    fontSize: 25,
-    fontWeight: "900",
-    letterSpacing: -0.7,
-    marginTop: 12,
-  },
-  summaryCaption: {
-    color: C.muted,
+  heroPillText: {
     fontSize: 10,
-    fontWeight: "500",
-    marginTop: 5,
+    fontWeight: "900",
+    letterSpacing: 0.4,
   },
-  summaryDivider: {
-    width: 1,
-    backgroundColor: C.border,
-    marginHorizontal: 10,
+  heroAmount: {
+    fontSize: 23,
+    fontWeight: "900",
+    letterSpacing: -0.6,
   },
-  summaryValueRow: {
+  heroCountRow: {
     flexDirection: "row",
     alignItems: "baseline",
-    flexWrap: "wrap",
-    gap: 5,
-    marginTop: 12,
+    gap: 4,
   },
-  summaryCount: {
+  heroCount: {
     color: C.text,
-    fontSize: 29,
+    fontSize: 25,
     fontWeight: "900",
+    letterSpacing: -0.5,
   },
-  summaryDetail: {
+  heroDenominator: {
     color: C.muted,
-    fontSize: 12,
-    fontWeight: "600",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  heroLabel: {
+    color: C.text,
+    fontSize: 12.5,
+    fontWeight: "800",
+    marginTop: 6,
+  },
+  heroSub: {
+    color: C.muted,
+    fontSize: 10.5,
+    fontWeight: "500",
+    marginTop: 2,
   },
 
+  // 3-Column Pulse Card
   secondarySummaryCard: {
     backgroundColor: C.white,
-    borderRadius: 24,
+    borderRadius: 22,
     borderWidth: 1,
     borderColor: C.border,
-    paddingVertical: 17,
+    paddingVertical: 15,
     paddingHorizontal: 10,
-    minHeight: 120,
     flexDirection: "row",
     alignItems: "stretch",
     shadowColor: C.purpleDark,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.04,
-    shadowRadius: 12,
+    shadowRadius: 10,
     elevation: 1,
   },
   secondarySummaryItem: {
     flex: 1,
     minWidth: 0,
     justifyContent: "center",
-    paddingHorizontal: 4,
+    paddingHorizontal: 5,
   },
   metricIconRow: {
     flexDirection: "row",
@@ -1286,32 +1227,45 @@ const styles = StyleSheet.create({
     gap: 5,
     minWidth: 0,
   },
+  summaryLabel: {
+    flexShrink: 1,
+    color: C.muted,
+    fontSize: 11,
+    fontWeight: "700",
+  },
   secondaryDivider: {
     width: 1,
     backgroundColor: C.border,
-    marginHorizontal: 4,
+    marginHorizontal: 3,
   },
   secondaryAmount: {
-    fontSize: 17,
+    fontSize: 16.5,
     fontWeight: "900",
-    letterSpacing: -0.5,
-    marginTop: 12,
+    letterSpacing: -0.4,
+    marginTop: 8,
   },
   secondaryCount: {
     color: C.text,
-    fontSize: 25,
+    fontSize: 21,
     fontWeight: "900",
-    marginTop: 9,
+    marginTop: 6,
+  },
+  pulseHint: {
+    color: C.muted,
+    fontSize: 10,
+    fontWeight: "500",
+    marginTop: 2,
   },
 
+  // Action Sections
   sectionCard: {
     backgroundColor: C.white,
-    borderRadius: 25,
+    borderRadius: 24,
     borderWidth: 1,
     borderColor: C.border,
-    paddingHorizontal: 13,
+    paddingHorizontal: 14,
     paddingTop: 17,
-    paddingBottom: 14,
+    paddingBottom: 15,
     shadowColor: C.purpleDark,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.04,
@@ -1322,7 +1276,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 17,
+    marginBottom: 16,
   },
   sectionTitle: {
     color: C.text,
@@ -1332,14 +1286,14 @@ const styles = StyleSheet.create({
   },
   sectionSubtitle: {
     color: C.muted,
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: "500",
-    marginTop: 4,
+    marginTop: 3,
   },
   sectionAccent: {
-    width: 39,
-    height: 39,
-    borderRadius: 14,
+    width: 38,
+    height: 38,
+    borderRadius: 13,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: C.purpleLight,
@@ -1348,33 +1302,30 @@ const styles = StyleSheet.create({
   quickActionsRow: {
     flexDirection: "row",
     flexWrap: "wrap",
-    justifyContent: "space-between",
-    rowGap: 10,
   },
   tilesGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    justifyContent: "space-between",
-    rowGap: 10,
   },
   tile: {
-    borderRadius: 21,
+    borderRadius: 19,
     borderWidth: 1,
     borderColor: C.border,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 5,
+    paddingHorizontal: 6,
     paddingVertical: 12,
     overflow: "hidden",
   },
   quickActionTile: {
-    minHeight: 105,
-    paddingHorizontal: 2,
-    paddingVertical: 11,
-    borderRadius: 18,
+    minHeight: 98,
+    paddingHorizontal: 4,
+    paddingVertical: 10,
+    borderRadius: 17,
+    backgroundColor: C.purplePale,
   },
   manageTile: {
-    minHeight: 126,
+    minHeight: 118,
     paddingVertical: 13,
   },
   pressableFill: {
@@ -1384,29 +1335,31 @@ const styles = StyleSheet.create({
     width: "100%",
   },
   tileIcon: {
-    width: 54,
-    height: 54,
-    borderRadius: 18,
+    width: 50,
+    height: 50,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "transparent",
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 10,
+    marginBottom: 9,
   },
   quickActionIcon: {
     width: 40,
     height: 40,
-    borderRadius: 14,
-    marginBottom: 8,
+    borderRadius: 13,
+    marginBottom: 7,
   },
   tileTitle: {
     color: C.text,
-    fontSize: 11,
+    fontSize: 11.5,
     lineHeight: 15,
     fontWeight: "800",
     textAlign: "center",
   },
   quickActionTitle: {
-    fontSize: 9,
-    lineHeight: 12,
+    fontSize: 10,
+    lineHeight: 13,
     paddingHorizontal: 1,
   },
 
@@ -1414,91 +1367,71 @@ const styles = StyleSheet.create({
     backgroundColor: "#E7E3F4",
     borderRadius: 8,
   },
-  metricSkeletonCard: {
+
+  // Footer
+  footerWrap: {
+    alignItems: "center",
+    paddingTop: 12,
+    paddingBottom: 18,
+    marginTop: 2,
+  },
+  footerBrandRow: {
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 10,
+  },
+  footerLogoContainer: {
+    width: 84,
+    height: 84,
+    borderRadius: 22,
     backgroundColor: C.white,
-    borderRadius: 25,
     borderWidth: 1,
     borderColor: C.border,
-    padding: 16,
-    minHeight: 142,
-    flexDirection: "row",
     alignItems: "center",
-    gap: 12,
+    justifyContent: "center",
+    overflow: "hidden",
+    shadowColor: C.purpleDark,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.07,
+    shadowRadius: 8,
+    elevation: 2,
   },
-  metricSkeletonHalf: {
-    flex: 1,
-    gap: 12,
+  footerLogoImage: {
+    width: "100%",
+    height: "100%",
   },
-footerWrap: {
-  alignItems: "center",
-  paddingTop: 12,
-  paddingBottom: 18,
-  marginTop: 2,
-},
-
-footerBrandRow: {
-  alignItems: "center",
-  justifyContent: "center",
-  marginBottom: 10,
-},
-
-footerLogoContainer: {
-  width: 100,
-  height: 100,
-  borderRadius: 20,
-  backgroundColor: C.white,
-  borderWidth: 1,
-  borderColor: C.border,
-  alignItems: "center",
-  justifyContent: "center",
-  shadowColor: C.purpleDark,
-  shadowOffset: { width: 0, height: 3 },
-  shadowOpacity: 0.07,
-  shadowRadius: 8,
-  elevation: 2,
-},
-
-footerLogoImage: {
-  width: "100%",
-  height: "100%",
-},
-
-footerBrand: {
-  color: C.text,
-  fontSize: 15,
-  fontWeight: "900",
-  letterSpacing: 0.2,
-  textAlign: "center",
-},
-
-footerSubtitle: {
-  color: C.muted,
-  fontSize: 10,
-  fontWeight: "600",
-  marginTop: 4,
-  textAlign: "center",
-},
-
-footerDivider: {
-  width: 44,
-  height: 3,
-  borderRadius: 3,
-  backgroundColor: C.purple,
-  marginTop: 12,
-  marginBottom: 10,
-},
-
-footer: {
-  color: C.purple,
-  textAlign: "center",
-  fontSize: 11,
-  fontWeight: "700",
-},
-
-footerCopyright: {
-  color: C.muted,
-  textAlign: "center",
-  fontSize: 10,
-  marginTop: 7,
-},
+  footerBrand: {
+    color: C.text,
+    fontSize: 15,
+    fontWeight: "900",
+    letterSpacing: 0.2,
+    textAlign: "center",
+  },
+  footerSubtitle: {
+    color: C.muted,
+    fontSize: 10.5,
+    fontWeight: "600",
+    marginTop: 3,
+    textAlign: "center",
+  },
+  footerDivider: {
+    width: 44,
+    height: 3,
+    borderRadius: 3,
+    backgroundColor: C.purple,
+    marginTop: 12,
+    marginBottom: 10,
+  },
+  footer: {
+    color: C.purple,
+    textAlign: "center",
+    fontSize: 11.5,
+    fontWeight: "700",
+  },
+  footerCopyright: {
+    color: C.muted,
+    textAlign: "center",
+    fontSize: 10,
+    marginTop: 6,
+  },
 });

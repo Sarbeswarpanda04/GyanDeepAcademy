@@ -3,13 +3,15 @@ import {
   ActivityIndicator,
   Modal,
   Pressable,
+  RefreshControl,
   ScrollView,
   StatusBar,
   StyleSheet,
   Text,
+  TouchableOpacity,
   View,
 } from "react-native";
-import { Feather } from "@expo/vector-icons";
+import { Feather, Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
@@ -17,15 +19,24 @@ import { supabase } from "../lib/supabase";
 import AppAlert, { type AppAlertType } from "../components/AppAlert";
 import FloatingTabBar from "../components/FloatingTabBar";
 
-const NAVY = "#351078",
-  PURPLE = "#611CD0",
-  PURPLE_DARK = "#44109D";
-const PURPLE_BRIGHT = "#4C02F7",
-  BG = "#F5F2FF",
-  WHITE = "#FFFFFF";
-const MUTED = "#718096",
-  BORDER = "#E9E2F7",
-  GREEN = "#397D40";
+const NAVY = "#241344";
+const PURPLE = "#611CD0";
+const PURPLE_DARK = "#44109D";
+const PURPLE_BRIGHT = "#4C02F7";
+const LAVENDER = "#EDE7FF";
+const BG = "#F3F3FF";
+const WHITE = "#FFFFFF";
+const MUTED = "#6B7280";
+const BORDER = "#E8E3F5";
+const GREEN = "#16845D";
+const GREEN_SOFT = "#E7F8F0";
+const RED = "#D94356";
+const RED_SOFT = "#FFF0F2";
+const AMBER = "#B7791F";
+const AMBER_SOFT = "#FFF5DA";
+
+type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
+
 const DAYS = [
   "Sunday",
   "Monday",
@@ -35,6 +46,7 @@ const DAYS = [
   "Friday",
   "Saturday",
 ] as const;
+
 type DayName = (typeof DAYS)[number];
 type StatusCode = "present" | "absent" | "holiday";
 type ClassRow = { id: string; name: string };
@@ -76,7 +88,7 @@ type BulkOption = {
   label: string;
   color: string;
   ink: string;
-  icon: React.ComponentProps<typeof Feather>["name"];
+  icon: IoniconName;
 };
 type AlertState = {
   visible: boolean;
@@ -89,25 +101,26 @@ const BULK_OPTIONS: BulkOption[] = [
   {
     code: "present",
     label: "All Present",
-    color: "#E5F4E5",
-    ink: "#397D40",
-    icon: "check-circle",
+    color: GREEN_SOFT,
+    ink: GREEN,
+    icon: "checkmark-circle",
   },
   {
     code: "absent",
     label: "All Absent",
-    color: "#FBE5E5",
-    ink: "#C62828",
-    icon: "x-circle",
+    color: RED_SOFT,
+    ink: RED,
+    icon: "close-circle",
   },
   {
     code: "holiday",
     label: "Holiday",
-    color: "#FBF3CC",
-    ink: "#8B7000",
-    icon: "sun",
+    color: AMBER_SOFT,
+    ink: AMBER,
+    icon: "sunny",
   },
 ];
+
 const pad = (n: number) => String(n).padStart(2, "0");
 const isoDate = (d: Date) =>
   `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -122,7 +135,11 @@ const timeLabel = (v?: string | null) => {
   return `${hour % 12 || 12}:${m} ${hour >= 12 ? "PM" : "AM"}`;
 };
 const dateLabel = (d: Date) =>
-  d.toLocaleDateString("en-IN", { weekday: "short", day: "numeric" });
+  d.toLocaleDateString("en-IN", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  });
 const monthLabel = (d: Date) =>
   d.toLocaleDateString("en-IN", { month: "long", year: "numeric" });
 
@@ -145,6 +162,7 @@ export default function AttendanceScreen() {
   );
   const [calendarVisible, setCalendarVisible] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [bulkStatus, setBulkStatus] = useState<StatusCode | null>(null);
   const [confirmBulkVisible, setConfirmBulkVisible] = useState(false);
   const [bulkSaving, setBulkSaving] = useState(false);
@@ -154,40 +172,48 @@ export default function AttendanceScreen() {
     message: "",
     type: "info",
   });
+
   const showAlert = (
     title: string,
     message: string,
     type: AppAlertType = "info",
   ) => setAlert({ visible: true, title, message, type });
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const {
-        data: { user },
-        error: authError,
-      } = await supabase.auth.getUser();
-      if (authError) throw authError;
-      if (!user) {
-        router.replace("/login");
-        return;
-      }
-      const { data: memberships, error: memberError } = await supabase
-        .from("institute_members")
-        .select("institute_id")
-        .eq("user_id", user.id)
-        .limit(2);
-      if (memberError) throw memberError;
-      if (!memberships?.length)
-        throw new Error("Your account is not linked to an institute.");
-      if (memberships.length > 1)
-        throw new Error(
-          "Your account belongs to multiple institutes. Select an active institute first.",
-        );
-      const iid = memberships[0].institute_id as string;
-      setInstituteId(iid);
-      const [classRes, batchRes, periodRes, subjectRes, teacherRes, entryRes] =
-        await Promise.all([
+  const load = useCallback(
+    async (showLoader = true) => {
+      if (showLoader) setLoading(true);
+      try {
+        const {
+          data: { user },
+          error: authError,
+        } = await supabase.auth.getUser();
+        if (authError) throw authError;
+        if (!user) {
+          router.replace("/login");
+          return;
+        }
+        const { data: memberships, error: memberError } = await supabase
+          .from("institute_members")
+          .select("institute_id")
+          .eq("user_id", user.id)
+          .limit(2);
+        if (memberError) throw memberError;
+        if (!memberships?.length)
+          throw new Error("Your account is not linked to an institute.");
+        if (memberships.length > 1)
+          throw new Error(
+            "Your account belongs to multiple institutes. Select an active institute first.",
+          );
+        const iid = memberships[0].institute_id as string;
+        setInstituteId(iid);
+        const [
+          classRes,
+          batchRes,
+          periodRes,
+          subjectRes,
+          teacherRes,
+          entryRes,
+        ] = await Promise.all([
           supabase
             .from("institute_classes")
             .select("id,name")
@@ -222,49 +248,55 @@ export default function AttendanceScreen() {
             )
             .eq("institute_id", iid),
         ]);
-      for (const result of [
-        classRes,
-        batchRes,
-        periodRes,
-        subjectRes,
-        teacherRes,
-        entryRes,
-      ])
-        if (result.error) throw result.error;
-      setClasses((classRes.data ?? []) as ClassRow[]);
-      setBatches((batchRes.data ?? []) as Batch[]);
-      setPeriods((periodRes.data ?? []) as Period[]);
-      setSubjects((subjectRes.data ?? []) as Subject[]);
-      setTeachers((teacherRes.data ?? []) as Teacher[]);
-      setEntries((entryRes.data ?? []) as TimetableEntry[]);
-      const { data: records, error: recordsError } = await supabase
-        .from("institute_attendance_records")
-        .select("id,timetable_entry_id,student_id,attendance_date,status")
-        .eq("institute_id", iid)
-        .eq("attendance_date", selectedDate);
-      if (recordsError) throw recordsError;
-      setAttendanceRecords((records ?? []) as AttendanceRecord[]);
-    } catch (e: unknown) {
-      showAlert(
-        "Unable to load attendance",
-        e instanceof Error
-          ? e.message
-          : "Please check your connection and Supabase setup.",
-        "error",
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [selectedDate]);
+        for (const result of [
+          classRes,
+          batchRes,
+          periodRes,
+          subjectRes,
+          teacherRes,
+          entryRes,
+        ])
+          if (result.error) throw result.error;
+        setClasses((classRes.data ?? []) as ClassRow[]);
+        setBatches((batchRes.data ?? []) as Batch[]);
+        setPeriods((periodRes.data ?? []) as Period[]);
+        setSubjects((subjectRes.data ?? []) as Subject[]);
+        setTeachers((teacherRes.data ?? []) as Teacher[]);
+        setEntries((entryRes.data ?? []) as TimetableEntry[]);
+        const { data: records, error: recordsError } = await supabase
+          .from("institute_attendance_records")
+          .select("id,timetable_entry_id,student_id,attendance_date,status")
+          .eq("institute_id", iid)
+          .eq("attendance_date", selectedDate);
+        if (recordsError) throw recordsError;
+        setAttendanceRecords((records ?? []) as AttendanceRecord[]);
+      } catch (e: unknown) {
+        showAlert(
+          "Unable to load attendance",
+          e instanceof Error
+            ? e.message
+            : "Please check your connection and Supabase setup.",
+          "error",
+        );
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [selectedDate],
+  );
 
   useFocusEffect(
     useCallback(() => {
-      void load();
+      void load(true);
     }, [load]),
   );
 
+  const todayIso = isoDate(new Date());
+  const isTodaySelected = selectedDate === todayIso;
   const chosenDate = parseIso(selectedDate);
   const selectedDay: DayName = DAYS[chosenDate.getDay()];
+
   const weekDates = useMemo(() => {
     const start = new Date(chosenDate);
     start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
@@ -282,10 +314,10 @@ export default function AttendanceScreen() {
           (e) => e.day_of_week.toLowerCase() === selectedDay.toLowerCase(),
         )
         .map((e) => {
-          const cls = classes.find((x) => x.id === e.class_id),
-            batch = batches.find((x) => x.id === e.batch_id);
-          const period = periods.find((x) => x.id === e.period_id),
-            subject = subjects.find((x) => x.id === e.subject_id);
+          const cls = classes.find((x) => x.id === e.class_id);
+          const batch = batches.find((x) => x.id === e.batch_id);
+          const period = periods.find((x) => x.id === e.period_id);
+          const subject = subjects.find((x) => x.id === e.subject_id);
           const teacher = teachers.find((x) => x.id === e.teacher_id);
           if (!cls || !batch || !period) return null;
           const records = attendanceRecords.filter(
@@ -334,16 +366,21 @@ export default function AttendanceScreen() {
         : scheduled.filter((row) => row.class_id === selectedClassId),
     [scheduled, selectedClassId],
   );
+
   const markedCount = filteredScheduled.filter(
     (row) => row.attendanceComplete,
   ).length;
+  const completionPct = filteredScheduled.length
+    ? Math.round((markedCount / filteredScheduled.length) * 100)
+    : 0;
+
   const calendarCells = useMemo(() => {
     const first = new Date(
-        monthCursor.getFullYear(),
-        monthCursor.getMonth(),
-        1,
-      ),
-      offset = first.getDay();
+      monthCursor.getFullYear(),
+      monthCursor.getMonth(),
+      1,
+    );
+    const offset = first.getDay();
     const total = new Date(
       monthCursor.getFullYear(),
       monthCursor.getMonth() + 1,
@@ -354,12 +391,14 @@ export default function AttendanceScreen() {
       ...Array.from({ length: total }, (_, i) => i + 1),
     ];
   }, [monthCursor]);
+
   const selectDate = (day: number) => {
     const d = new Date(monthCursor.getFullYear(), monthCursor.getMonth(), day);
     setSelectedDate(isoDate(d));
     setCalendarVisible(false);
     setBulkStatus(null);
   };
+
   const openMark = (row: (typeof scheduled)[number]) =>
     router.push({
       pathname: "/attendance-marking" as never,
@@ -375,11 +414,9 @@ export default function AttendanceScreen() {
         date: selectedDate,
       },
     } as never);
+
   const selectedBulkOption = BULK_OPTIONS.find((o) => o.code === bulkStatus);
 
-  // Bulk update follows the same roster, batch-enrolment and upsert rules as
-  // attendance-marking.tsx, but repeats the rows for every timetable entry
-  // scheduled on the selected weekday (not merely the visible class filter).
   const applyBulkAttendance = async () => {
     if (!instituteId || !bulkStatus || !scheduled.length) return;
     setBulkSaving(true);
@@ -459,7 +496,7 @@ export default function AttendanceScreen() {
       if (upsertError) throw upsertError;
       setConfirmBulkVisible(false);
       setBulkStatus(null);
-      await load();
+      await load(false);
       showAlert(
         "Bulk attendance saved",
         `${selectedBulkOption?.label ?? "Attendance"} applied to ${new Set(rows.map((r) => r.student_id)).size} student(s) across ${classIds.length} scheduled class(es) for ${dateLabel(chosenDate)}.`,
@@ -483,36 +520,64 @@ export default function AttendanceScreen() {
         colors={[PURPLE, PURPLE_DARK, PURPLE_BRIGHT]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
-        style={[styles.topPanel, { paddingTop: Math.max(insets.top, 10) + 8 }]}
+        style={[styles.topPanel, { paddingTop: Math.max(insets.top, 12) + 8 }]}
       >
         <View style={styles.topHeading}>
-          <View>
-            <Text style={styles.eyebrow}>ACADEMY MANAGEMENT</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.eyebrow}>STUDENT REGISTER</Text>
             <Text style={styles.heading}>Attendance</Text>
             <Text style={styles.headerSubtitle}>
-              Track daily class attendance
+              {monthLabel(chosenDate)} · Track daily class attendance
             </Text>
           </View>
           <View style={styles.topActions}>
-            <Pressable
+            {!isTodaySelected && (
+              <TouchableOpacity
+                activeOpacity={0.8}
+                style={styles.todayChipBtn}
+                onPress={() => {
+                  setSelectedDate(todayIso);
+                  setBulkStatus(null);
+                }}
+              >
+                <Ionicons name="today-outline" size={14} color={WHITE} />
+                <Text style={styles.todayChipText}>Today</Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity
+              activeOpacity={0.8}
               style={styles.roundAction}
+              accessibilityLabel="Attendance reports"
               onPress={() => router.push("/attendance-reports" as never)}
             >
-              <Feather name="bar-chart-2" size={21} color={WHITE} />
-            </Pressable>
-            <Pressable
+              <Ionicons name="bar-chart-outline" size={20} color={WHITE} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              activeOpacity={0.8}
               style={styles.roundAction}
-              onPress={() => setCalendarVisible(true)}
+              accessibilityLabel="Open calendar"
+              onPress={() => {
+                setMonthCursor(
+                  new Date(
+                    chosenDate.getFullYear(),
+                    chosenDate.getMonth(),
+                    1,
+                  ),
+                );
+                setCalendarVisible(true);
+              }}
             >
-              <Feather name="calendar" size={21} color={WHITE} />
-            </Pressable>
+              <Ionicons name="calendar-outline" size={20} color={WHITE} />
+            </TouchableOpacity>
           </View>
         </View>
+
         <View style={styles.weekStrip}>
           {weekDates.map((d) => {
-            const value = isoDate(d),
-              active = value === selectedDate,
-              future = value > isoDate(new Date());
+            const value = isoDate(d);
+            const active = value === selectedDate;
+            const isToday = value === todayIso;
+            const future = value > todayIso;
             return (
               <Pressable
                 key={value}
@@ -536,6 +601,16 @@ export default function AttendanceScreen() {
                 >
                   {d.getDate()}
                 </Text>
+                <View
+                  style={[
+                    styles.dayDot,
+                    active
+                      ? { backgroundColor: PURPLE }
+                      : isToday
+                        ? { backgroundColor: "#6EE7B7" }
+                        : { backgroundColor: "transparent" },
+                  ]}
+                />
               </Pressable>
             );
           })}
@@ -543,19 +618,65 @@ export default function AttendanceScreen() {
       </LinearGradient>
 
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: Math.max(insets.bottom, 16) + 115 },
+        ]}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              setRefreshing(true);
+              void load(false);
+            }}
+            tintColor={PURPLE}
+          />
+        }
       >
+        {/* Summary Card with Progress Bar */}
+        <View style={styles.summaryCard}>
+          <View style={styles.summaryTopRow}>
+            <View>
+              <View style={styles.summaryDateBadge}>
+                <Ionicons name="calendar" size={12} color={PURPLE} />
+                <Text style={styles.summaryDate}>{dateLabel(chosenDate)}</Text>
+              </View>
+              <Text style={styles.summaryCount}>
+                {markedCount} of {filteredScheduled.length} periods marked
+              </Text>
+            </View>
+            <View style={styles.summaryRight}>
+              <Text style={styles.summaryPercent}>{completionPct}%</Text>
+              <Text style={styles.summaryPresent}>completed</Text>
+            </View>
+          </View>
+          <View style={styles.summaryProgressTrack}>
+            <View
+              style={[
+                styles.summaryProgressFill,
+                { width: `${completionPct}%` },
+              ]}
+            />
+          </View>
+        </View>
+
+        {/* Horizontal Class Filter Pills */}
         <View style={styles.filterSection}>
           <View style={styles.filterHeadingRow}>
             <Text style={styles.filterTitle}>Filter by class</Text>
             <Text style={styles.filterCount}>{classes.length} classes</Text>
           </View>
-          <View style={styles.classFilterGrid}>
-            <Pressable
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.classFilterRow}
+          >
+            <TouchableOpacity
+              activeOpacity={0.8}
               onPress={() => setSelectedClassId("all")}
               style={[
-                styles.classFilterItem,
+                styles.classFilterPill,
                 selectedClassId === "all" && styles.classFilterActive,
               ]}
             >
@@ -565,39 +686,43 @@ export default function AttendanceScreen() {
                   selectedClassId === "all" && styles.classFilterTextActive,
                 ]}
               >
-                All
+                All ({scheduled.length})
               </Text>
-            </Pressable>
+            </TouchableOpacity>
             {classes.map((cls) => {
               const active = selectedClassId === cls.id;
+              const classPeriodCount = scheduled.filter(
+                (s) => s.class_id === cls.id,
+              ).length;
               return (
-                <Pressable
+                <TouchableOpacity
                   key={cls.id}
+                  activeOpacity={0.8}
                   onPress={() => setSelectedClassId(cls.id)}
                   style={[
-                    styles.classFilterItem,
+                    styles.classFilterPill,
                     active && styles.classFilterActive,
                   ]}
                 >
                   <Text
-                    numberOfLines={1}
                     style={[
                       styles.classFilterText,
                       active && styles.classFilterTextActive,
                     ]}
                   >
-                    {cls.name}
+                    {cls.name} ({classPeriodCount})
                   </Text>
-                </Pressable>
+                </TouchableOpacity>
               );
             })}
-          </View>
+          </ScrollView>
         </View>
 
+        {/* Bulk Attendance Card */}
         <View style={styles.bulkCard}>
           <View style={styles.bulkHeadingRow}>
             <View style={styles.bulkIcon}>
-              <Feather name="layers" size={17} color={PURPLE} />
+              <Ionicons name="layers" size={18} color={PURPLE} />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.bulkTitle}>Bulk attendance</Text>
@@ -609,6 +734,7 @@ export default function AttendanceScreen() {
               <Text style={styles.bulkAllTagText}>ALL CLASSES</Text>
             </View>
           </View>
+
           <View style={styles.bulkOptions}>
             {BULK_OPTIONS.map((option) => {
               const active = bulkStatus === option.code;
@@ -622,6 +748,7 @@ export default function AttendanceScreen() {
                     active && {
                       backgroundColor: option.color,
                       borderColor: option.ink,
+                      borderWidth: 1.5,
                     },
                     (loading || scheduled.length === 0) &&
                       styles.bulkOptionDisabled,
@@ -632,9 +759,9 @@ export default function AttendanceScreen() {
                     disabled: loading || scheduled.length === 0,
                   }}
                 >
-                  <Feather
+                  <Ionicons
                     name={option.icon}
-                    size={15}
+                    size={16}
                     color={active ? option.ink : MUTED}
                   />
                   <Text
@@ -645,20 +772,19 @@ export default function AttendanceScreen() {
                   >
                     {option.label}
                   </Text>
-                  {active ? (
-                    <Feather name="check" size={14} color={option.ink} />
-                  ) : null}
                 </Pressable>
               );
             })}
           </View>
+
           <View style={styles.bulkFooter}>
             <Text style={styles.bulkHint}>
               {bulkStatus
                 ? `${selectedBulkOption?.label} selected for ${dateLabel(chosenDate)}.`
                 : "Choose Present, Absent or Holiday, then confirm."}
             </Text>
-            <Pressable
+            <TouchableOpacity
+              activeOpacity={0.85}
               disabled={
                 !bulkStatus || loading || bulkSaving || scheduled.length === 0
               }
@@ -670,37 +796,25 @@ export default function AttendanceScreen() {
               ]}
             >
               <Text style={styles.bulkApplyText}>Apply to all</Text>
-              <Feather name="arrow-right" size={15} color={WHITE} />
-            </Pressable>
+              <Feather name="arrow-right" size={14} color={WHITE} />
+            </TouchableOpacity>
           </View>
           <Text style={styles.bulkFootnote}>
-            Bulk action ignores the class filter and covers every class/batch
-            scheduled on this date.
+            Covers every class and batch scheduled on {selectedDay}, regardless
+            of class filter.
           </Text>
         </View>
 
-        <View style={styles.summaryCard}>
+        {/* Scheduled Classes Header */}
+        <View style={styles.sectionHeaderRow}>
           <View>
-            <Text style={styles.summaryDate}>{dateLabel(chosenDate)}</Text>
-            <Text style={styles.summaryCount}>
-              {markedCount} of {filteredScheduled.length} marked
+            <Text style={styles.sectionTitle}>Classes scheduled</Text>
+            <Text style={styles.sectionSubtitle}>
+              {selectedDay} · {filteredScheduled.length} scheduled{" "}
+              {filteredScheduled.length === 1 ? "period" : "periods"}
             </Text>
-          </View>
-          <View style={styles.summaryRight}>
-            <Text style={styles.summaryPercent}>
-              {filteredScheduled.length
-                ? Math.round((markedCount / filteredScheduled.length) * 100)
-                : 0}
-              %
-            </Text>
-            <Text style={styles.summaryPresent}>periods marked</Text>
           </View>
         </View>
-        <Text style={styles.sectionTitle}>Classes scheduled</Text>
-        <Text style={styles.sectionSubtitle}>
-          {selectedDay} · {filteredScheduled.length} scheduled{" "}
-          {filteredScheduled.length === 1 ? "period" : "periods"}
-        </Text>
 
         {loading ? (
           <View style={styles.skeletonList}>
@@ -711,14 +825,15 @@ export default function AttendanceScreen() {
                   <View style={styles.skeletonTitle} />
                   <View style={styles.skeletonLine} />
                   <View style={styles.skeletonLineShort} />
-                  <View style={styles.skeletonLineTiny} />
                 </View>
               </View>
             ))}
           </View>
         ) : filteredScheduled.length === 0 ? (
           <View style={styles.emptyCard}>
-            <Feather name="calendar" size={30} color={MUTED} />
+            <View style={styles.emptyIconCircle}>
+              <Ionicons name="calendar-outline" size={28} color={PURPLE} />
+            </View>
             <Text style={styles.emptyTitle}>No classes scheduled</Text>
             <Text style={styles.emptyText}>
               There are no timetable entries for {selectedDay} in the selected
@@ -729,7 +844,10 @@ export default function AttendanceScreen() {
           filteredScheduled.map((row) => (
             <Pressable
               key={row.id}
-              style={styles.classCard}
+              style={[
+                styles.classCard,
+                row.attendanceComplete && styles.classCardMarked,
+              ]}
               onPress={() => openMark(row)}
               accessibilityRole="button"
               accessibilityLabel={
@@ -738,41 +856,77 @@ export default function AttendanceScreen() {
                   : `Mark attendance for ${row.className}, ${row.subjectName}`
               }
             >
-              <View style={styles.subjectBadge}>
-                <Text style={styles.subjectInitial}>
+              <LinearGradient
+                colors={
+                  row.attendanceComplete
+                    ? [GREEN_SOFT, "#D2F4E4"]
+                    : [LAVENDER, "#DFD3FF"]
+                }
+                style={styles.subjectBadge}
+              >
+                <Text
+                  style={[
+                    styles.subjectInitial,
+                    { color: row.attendanceComplete ? GREEN : PURPLE },
+                  ]}
+                >
                   {row.subjectName.slice(0, 1).toUpperCase()}
                 </Text>
-              </View>
+              </LinearGradient>
+
               <View style={styles.classInfo}>
-                <Text style={styles.classTitle} numberOfLines={1}>
-                  {row.subjectName}
-                </Text>
+                <View style={styles.classTitleRow}>
+                  <Text style={styles.classTitle} numberOfLines={1}>
+                    {row.subjectName}
+                  </Text>
+                  <View style={styles.periodTag}>
+                    <Text style={styles.periodTagText}>
+                      P{row.periodNumber}
+                    </Text>
+                  </View>
+                </View>
+
                 <Text style={styles.classMeta} numberOfLines={1}>
                   {row.className} · {row.batchName}
                 </Text>
-                <Text style={styles.classTime}>
-                  {timeLabel(row.start)} – {timeLabel(row.end)} · Period{" "}
-                  {row.periodNumber}
-                </Text>
-                <Text style={styles.teacherName} numberOfLines={1}>
-                  {row.teacherName}
-                </Text>
+
+                <View style={styles.classSubRow}>
+                  <Ionicons name="time-outline" size={12} color={MUTED} />
+                  <Text style={styles.classTime}>
+                    {timeLabel(row.start)} – {timeLabel(row.end)}
+                  </Text>
+                  <Text style={styles.dotSep}>•</Text>
+                  <Ionicons name="person-outline" size={12} color={MUTED} />
+                  <Text style={styles.teacherName} numberOfLines={1}>
+                    {row.teacherName}
+                  </Text>
+                </View>
               </View>
+
               {row.attendanceComplete ? (
                 <View style={styles.savedAttendance}>
-                  <Text style={styles.savedAttendanceCount}>
-                    {row.presentCount}/{row.attendanceCount}
-                  </Text>
+                  <View style={styles.savedTopRow}>
+                    <Ionicons
+                      name="checkmark-circle"
+                      size={13}
+                      color={GREEN}
+                    />
+                    <Text style={styles.savedAttendanceCount}>
+                      {row.presentCount}/{row.attendanceCount}
+                    </Text>
+                  </View>
                   <Text style={styles.savedAttendanceLabel}>present</Text>
                 </View>
               ) : (
                 <View style={styles.markButton}>
-                  <Text style={styles.markButtonText}>Mark now</Text>
+                  <Text style={styles.markButtonText}>Mark</Text>
+                  <Feather name="chevron-right" size={14} color={WHITE} />
                 </View>
               )}
             </Pressable>
           ))
         )}
+
         <Text style={styles.note}>
           Only classes scheduled for the selected weekday are shown. Use the
           calendar to choose another date.
@@ -781,6 +935,7 @@ export default function AttendanceScreen() {
 
       <FloatingTabBar />
 
+      {/* Confirm Bulk Modal */}
       <Modal
         visible={confirmBulkVisible}
         transparent
@@ -796,12 +951,12 @@ export default function AttendanceScreen() {
             <View
               style={[
                 styles.confirmIcon,
-                { backgroundColor: selectedBulkOption?.color ?? "#EEE7FF" },
+                { backgroundColor: selectedBulkOption?.color ?? LAVENDER },
               ]}
             >
-              <Feather
-                name={selectedBulkOption?.icon ?? "users"}
-                size={25}
+              <Ionicons
+                name={selectedBulkOption?.icon ?? "people"}
+                size={26}
                 color={selectedBulkOption?.ink ?? PURPLE}
               />
             </View>
@@ -813,14 +968,16 @@ export default function AttendanceScreen() {
               these timetable periods will be overwritten.
             </Text>
             <View style={styles.confirmActions}>
-              <Pressable
+              <TouchableOpacity
+                activeOpacity={0.8}
                 disabled={bulkSaving}
                 style={styles.cancelButton}
                 onPress={() => setConfirmBulkVisible(false)}
               >
                 <Text style={styles.cancelText}>Cancel</Text>
-              </Pressable>
-              <Pressable
+              </TouchableOpacity>
+              <TouchableOpacity
+                activeOpacity={0.85}
                 disabled={bulkSaving}
                 style={styles.confirmButton}
                 onPress={() => void applyBulkAttendance()}
@@ -830,12 +987,13 @@ export default function AttendanceScreen() {
                 ) : (
                   <Text style={styles.confirmButtonText}>Confirm & save</Text>
                 )}
-              </Pressable>
+              </TouchableOpacity>
             </View>
           </View>
         </View>
       </Modal>
 
+      {/* Calendar Modal */}
       <Modal
         visible={calendarVisible}
         transparent
@@ -853,17 +1011,20 @@ export default function AttendanceScreen() {
               { paddingBottom: Math.max(insets.bottom, 18) },
             ]}
           >
+            <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
               <Text style={styles.sheetTitle}>Select date</Text>
-              <Pressable
+              <TouchableOpacity
+                activeOpacity={0.8}
                 style={styles.closeButton}
                 onPress={() => setCalendarVisible(false)}
               >
-                <Feather name="x" size={22} color={NAVY} />
-              </Pressable>
+                <Ionicons name="close" size={20} color={NAVY} />
+              </TouchableOpacity>
             </View>
             <View style={styles.monthNav}>
-              <Pressable
+              <TouchableOpacity
+                activeOpacity={0.8}
                 style={styles.monthButton}
                 onPress={() =>
                   setMonthCursor(
@@ -875,10 +1036,11 @@ export default function AttendanceScreen() {
                   )
                 }
               >
-                <Feather name="chevron-left" size={24} color={NAVY} />
-              </Pressable>
+                <Ionicons name="chevron-back" size={20} color={NAVY} />
+              </TouchableOpacity>
               <Text style={styles.monthTitle}>{monthLabel(monthCursor)}</Text>
-              <Pressable
+              <TouchableOpacity
+                activeOpacity={0.8}
                 style={styles.monthButton}
                 onPress={() =>
                   setMonthCursor(
@@ -890,8 +1052,8 @@ export default function AttendanceScreen() {
                   )
                 }
               >
-                <Feather name="chevron-right" size={24} color={NAVY} />
-              </Pressable>
+                <Ionicons name="chevron-forward" size={20} color={NAVY} />
+              </TouchableOpacity>
             </View>
             <View style={styles.calendarGrid}>
               {["S", "M", "T", "W", "T", "F", "S"].map((d, i) => (
@@ -905,19 +1067,21 @@ export default function AttendanceScreen() {
                     <View key={`blank-${i}`} style={styles.calendarDayBlank} />
                   );
                 const value = isoDate(
-                    new Date(
-                      monthCursor.getFullYear(),
-                      monthCursor.getMonth(),
-                      day,
-                    ),
+                  new Date(
+                    monthCursor.getFullYear(),
+                    monthCursor.getMonth(),
+                    day,
                   ),
-                  active = value === selectedDate;
+                );
+                const active = value === selectedDate;
+                const isToday = value === todayIso;
                 return (
                   <Pressable
                     key={value}
                     style={[
                       styles.calendarDay,
                       active && styles.calendarDayActive,
+                      !active && isToday && styles.calendarDayToday,
                     ]}
                     onPress={() => selectDate(day)}
                   >
@@ -925,6 +1089,7 @@ export default function AttendanceScreen() {
                       style={[
                         styles.calendarDayText,
                         active && styles.calendarDayTextActive,
+                        !active && isToday && styles.calendarDayTextToday,
                       ]}
                     >
                       {day}
@@ -933,10 +1098,11 @@ export default function AttendanceScreen() {
                 );
               })}
             </View>
-            <Pressable
+            <TouchableOpacity
+              activeOpacity={0.85}
               style={styles.selectDateButton}
               onPress={() => {
-                setSelectedDate(isoDate(new Date()));
+                setSelectedDate(todayIso);
                 setMonthCursor(
                   new Date(new Date().getFullYear(), new Date().getMonth(), 1),
                 );
@@ -944,8 +1110,9 @@ export default function AttendanceScreen() {
                 setCalendarVisible(false);
               }}
             >
-              <Text style={styles.selectDateText}>Today</Text>
-            </Pressable>
+              <Ionicons name="today-outline" size={17} color={WHITE} />
+              <Text style={styles.selectDateText}>Jump to Today</Text>
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>
@@ -964,9 +1131,10 @@ export default function AttendanceScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: BG },
+
   topPanel: {
-    paddingHorizontal: 20,
-    paddingBottom: 20,
+    paddingHorizontal: 18,
+    paddingBottom: 18,
     borderBottomLeftRadius: 30,
     borderBottomRightRadius: 30,
   },
@@ -974,60 +1142,127 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 20,
-    gap: 12,
+    marginBottom: 18,
+    gap: 10,
   },
   eyebrow: {
-    color: "#E9DFFF",
-    fontSize: 10,
-    fontWeight: "800",
+    color: "#E2D5FF",
+    fontSize: 9,
+    fontWeight: "900",
     letterSpacing: 1.5,
-    marginBottom: 5,
+    marginBottom: 3,
   },
   heading: {
     color: WHITE,
-    fontSize: 27,
+    fontSize: 26,
     fontWeight: "900",
-    letterSpacing: -0.6,
+    letterSpacing: -0.5,
   },
-  headerSubtitle: { color: "#E5D9FF", fontSize: 12, marginTop: 4 },
-  topActions: { flexDirection: "row", gap: 9 },
-  roundAction: {
-    width: 44,
-    height: 44,
-    borderRadius: 15,
-    backgroundColor: "rgba(255,255,255,0.17)",
+  headerSubtitle: { color: "#ECE4FF", fontSize: 11.5, marginTop: 2 },
+  topActions: { flexDirection: "row", alignItems: "center", gap: 8 },
+  todayChipBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "rgba(255,255,255,0.2)",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.2)",
+    borderColor: "rgba(255,255,255,0.28)",
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    borderRadius: 13,
+  },
+  todayChipText: { color: WHITE, fontSize: 11.5, fontWeight: "800" },
+  roundAction: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    backgroundColor: "rgba(255,255,255,0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.24)",
     alignItems: "center",
     justifyContent: "center",
   },
-  weekStrip: { flexDirection: "row", justifyContent: "space-between", gap: 2 },
+
+  weekStrip: { flexDirection: "row", justifyContent: "space-between", gap: 4 },
   dayCell: {
     flex: 1,
     minWidth: 0,
-    height: 68,
-    borderRadius: 18,
+    height: 66,
+    borderRadius: 17,
     alignItems: "center",
     justifyContent: "center",
-    gap: 7,
+    gap: 5,
   },
   dayCellActive: { backgroundColor: WHITE },
-  dayShort: { color: "#E5D9FF", fontSize: 11, fontWeight: "700" },
+  dayShort: { color: "#E2D5FF", fontSize: 11, fontWeight: "700" },
   dayShortActive: { color: PURPLE_DARK },
-  dayNumber: { color: WHITE, fontSize: 19, fontWeight: "900" },
+  dayNumber: { color: WHITE, fontSize: 18, fontWeight: "900" },
   dayNumberActive: { color: PURPLE },
-  futureDate: { color: "#D8C8FF" },
+  futureDate: { color: "#D5C6FF" },
+  dayDot: { width: 5, height: 5, borderRadius: 3 },
+
   content: {
-    paddingHorizontal: 15,
+    paddingHorizontal: 16,
     paddingTop: 16,
-    paddingBottom: 125,
     gap: 12,
   },
+
+  // Summary Card
+  summaryCard: {
+    backgroundColor: WHITE,
+    borderRadius: 21,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: BORDER,
+    shadowColor: PURPLE_DARK,
+    shadowOpacity: 0.045,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+  },
+  summaryTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  summaryDateBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    alignSelf: "flex-start",
+    backgroundColor: LAVENDER,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  summaryDate: { color: PURPLE, fontSize: 11.5, fontWeight: "800" },
+  summaryCount: {
+    color: NAVY,
+    fontSize: 18,
+    fontWeight: "900",
+    marginTop: 7,
+  },
+  summaryRight: { alignItems: "flex-end" },
+  summaryPercent: { color: PURPLE, fontSize: 26, fontWeight: "900" },
+  summaryPresent: { color: MUTED, fontSize: 10.5, fontWeight: "700" },
+  summaryProgressTrack: {
+    height: 7,
+    borderRadius: 5,
+    backgroundColor: "#EFEAFD",
+    overflow: "hidden",
+    marginTop: 12,
+  },
+  summaryProgressFill: {
+    height: "100%",
+    borderRadius: 5,
+    backgroundColor: PURPLE,
+  },
+
+  // Class Filter
   filterSection: {
     backgroundColor: WHITE,
-    borderRadius: 19,
-    padding: 13,
+    borderRadius: 20,
+    padding: 14,
     borderWidth: 1,
     borderColor: BORDER,
     gap: 10,
@@ -1038,37 +1273,34 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   filterTitle: { color: NAVY, fontSize: 14, fontWeight: "900" },
-  filterCount: { color: MUTED, fontSize: 11, fontWeight: "700" },
-  classFilterGrid: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
-  classFilterItem: {
-    width: "18.5%",
-    minHeight: 37,
-    paddingHorizontal: 4,
-    paddingVertical: 7,
-    borderRadius: 10,
+  filterCount: { color: MUTED, fontSize: 11.5, fontWeight: "700" },
+  classFilterRow: { gap: 8 },
+  classFilterPill: {
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: BORDER,
     backgroundColor: "#FAF9FF",
-    alignItems: "center",
-    justifyContent: "center",
   },
   classFilterActive: { backgroundColor: PURPLE, borderColor: PURPLE },
   classFilterText: {
-    color: "#5B556B",
-    fontSize: 11,
+    color: MUTED,
+    fontSize: 12,
     fontWeight: "800",
-    textAlign: "center",
   },
   classFilterTextActive: { color: WHITE },
+
+  // Bulk Attendance
   bulkCard: {
     backgroundColor: WHITE,
     borderRadius: 21,
-    padding: 14,
+    padding: 15,
     borderWidth: 1,
-    borderColor: "#DED4F4",
+    borderColor: BORDER,
     gap: 12,
     shadowColor: PURPLE_DARK,
-    shadowOpacity: 0.05,
+    shadowOpacity: 0.04,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 },
     elevation: 1,
@@ -1078,29 +1310,29 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 13,
-    backgroundColor: "#EEE7FF",
+    backgroundColor: LAVENDER,
     alignItems: "center",
     justifyContent: "center",
   },
   bulkTitle: { color: NAVY, fontSize: 15, fontWeight: "900" },
-  bulkSubtitle: { color: MUTED, fontSize: 11, marginTop: 3 },
+  bulkSubtitle: { color: MUTED, fontSize: 11.5, marginTop: 2 },
   bulkAllTag: {
-    backgroundColor: "#F1ECFF",
+    backgroundColor: LAVENDER,
     borderRadius: 8,
-    paddingHorizontal: 7,
-    paddingVertical: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
   },
   bulkAllTagText: {
-    color: PURPLE_DARK,
-    fontSize: 8,
+    color: PURPLE,
+    fontSize: 9,
     fontWeight: "900",
     letterSpacing: 0.5,
   },
-  bulkOptions: { flexDirection: "row", gap: 7 },
+  bulkOptions: { flexDirection: "row", gap: 8 },
   bulkOption: {
     flex: 1,
-    minHeight: 43,
-    borderRadius: 12,
+    minHeight: 44,
+    borderRadius: 13,
     borderWidth: 1,
     borderColor: BORDER,
     backgroundColor: "#FAF9FF",
@@ -1108,157 +1340,194 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 4,
+    gap: 5,
   },
   bulkOptionDisabled: { opacity: 0.45 },
-  bulkOptionText: { color: NAVY, fontSize: 10, fontWeight: "800" },
+  bulkOptionText: { color: NAVY, fontSize: 11, fontWeight: "800" },
   bulkFooter: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 8,
   },
-  bulkHint: { flex: 1, color: MUTED, fontSize: 10, lineHeight: 15 },
+  bulkHint: { flex: 1, color: MUTED, fontSize: 11, lineHeight: 15 },
   bulkApplyButton: {
     backgroundColor: PURPLE,
-    borderRadius: 11,
-    paddingHorizontal: 12,
+    borderRadius: 12,
+    paddingHorizontal: 13,
     paddingVertical: 10,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
   },
   bulkApplyDisabled: { opacity: 0.4 },
-  bulkApplyText: { color: WHITE, fontSize: 11, fontWeight: "900" },
-  bulkFootnote: { color: "#8A829A", fontSize: 9, lineHeight: 13 },
-  summaryCard: {
-    backgroundColor: WHITE,
-    borderRadius: 21,
-    padding: 17,
+  bulkApplyText: { color: WHITE, fontSize: 11.5, fontWeight: "900" },
+  bulkFootnote: { color: MUTED, fontSize: 10, lineHeight: 14 },
+
+  sectionHeaderRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    minHeight: 94,
-    borderWidth: 1,
-    borderColor: BORDER,
+    marginTop: 4,
+    paddingHorizontal: 2,
   },
-  summaryDate: { color: MUTED, fontSize: 13, fontWeight: "700" },
-  summaryCount: { color: NAVY, fontSize: 20, fontWeight: "900", marginTop: 6 },
-  summaryRight: { alignItems: "flex-end" },
-  summaryPercent: { color: PURPLE, fontSize: 27, fontWeight: "900" },
-  summaryPresent: { color: MUTED, fontSize: 10, fontWeight: "700" },
-  sectionTitle: { color: NAVY, fontSize: 17, fontWeight: "900", marginTop: 5 },
-  sectionSubtitle: {
-    color: MUTED,
-    fontSize: 12,
-    marginTop: -7,
-    marginBottom: 1,
-  },
+  sectionTitle: { color: NAVY, fontSize: 18, fontWeight: "900" },
+  sectionSubtitle: { color: MUTED, fontSize: 12, marginTop: 2 },
+
+  // Class Cards
   classCard: {
     backgroundColor: WHITE,
-    borderRadius: 19,
+    borderRadius: 20,
     borderWidth: 1,
     borderColor: BORDER,
-    padding: 12,
+    padding: 13,
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: 11,
+    shadowColor: PURPLE_DARK,
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 1,
+  },
+  classCardMarked: {
+    borderColor: "#B7E4CE",
   },
   subjectBadge: {
-    width: 52,
-    height: 52,
+    width: 50,
+    height: 50,
     borderRadius: 16,
-    backgroundColor: "#EEE8FF",
     alignItems: "center",
     justifyContent: "center",
   },
-  subjectInitial: { color: PURPLE_DARK, fontSize: 21, fontWeight: "900" },
+  subjectInitial: { fontSize: 20, fontWeight: "900" },
   classInfo: { flex: 1, minWidth: 0 },
-  classTitle: { color: NAVY, fontSize: 16, fontWeight: "900" },
-  classMeta: { color: "#4B5563", fontSize: 12, marginTop: 3 },
-  classTime: { color: MUTED, fontSize: 11, marginTop: 3 },
-  teacherName: { color: MUTED, fontSize: 11, marginTop: 3 },
-  markButton: {
-    backgroundColor: PURPLE,
-    borderRadius: 20,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
+  classTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
   },
-  markButtonText: { color: WHITE, fontSize: 11, fontWeight: "900" },
+  classTitle: { color: NAVY, fontSize: 15.5, fontWeight: "900", flexShrink: 1 },
+  periodTag: {
+    backgroundColor: LAVENDER,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  periodTagText: {
+    color: PURPLE,
+    fontSize: 10,
+    fontWeight: "900",
+  },
+  classMeta: { color: "#4B5563", fontSize: 12, fontWeight: "700", marginTop: 3 },
+  classSubRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    marginTop: 4,
+  },
+  classTime: { color: MUTED, fontSize: 11, fontWeight: "600" },
+  dotSep: { color: MUTED, fontSize: 10 },
+  teacherName: { color: MUTED, fontSize: 11, fontWeight: "600", flexShrink: 1 },
+
+  markButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: PURPLE,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  markButtonText: { color: WHITE, fontSize: 12, fontWeight: "900" },
   savedAttendance: {
-    minWidth: 62,
+    minWidth: 64,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 7,
+    paddingHorizontal: 8,
     paddingVertical: 7,
     borderRadius: 12,
-    backgroundColor: "#E5F4E5",
+    backgroundColor: GREEN_SOFT,
+    borderWidth: 1,
+    borderColor: "#C8ECDA",
   },
-  savedAttendanceCount: { color: GREEN, fontSize: 15, fontWeight: "900" },
+  savedTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+  },
+  savedAttendanceCount: { color: GREEN, fontSize: 14, fontWeight: "900" },
   savedAttendanceLabel: {
     color: GREEN,
     fontSize: 10,
     fontWeight: "800",
     marginTop: 1,
   },
+
   emptyCard: {
     backgroundColor: WHITE,
-    borderRadius: 20,
+    borderRadius: 21,
     borderWidth: 1,
     borderColor: BORDER,
-    padding: 25,
+    padding: 28,
     alignItems: "center",
-    gap: 8,
   },
-  emptyTitle: { color: NAVY, fontSize: 17, fontWeight: "900" },
+  emptyIconCircle: {
+    width: 58,
+    height: 58,
+    borderRadius: 20,
+    backgroundColor: LAVENDER,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 10,
+  },
+  emptyTitle: { color: NAVY, fontSize: 16, fontWeight: "900" },
   emptyText: {
     color: MUTED,
-    fontSize: 13,
+    fontSize: 12.5,
     textAlign: "center",
-    lineHeight: 20,
+    lineHeight: 19,
+    marginTop: 5,
   },
   note: {
     color: MUTED,
     fontSize: 11,
-    lineHeight: 17,
+    lineHeight: 16,
     textAlign: "center",
-    marginTop: 5,
+    marginTop: 4,
   },
+
   skeletonList: { gap: 10 },
   skeletonBadge: {
-    width: 52,
-    height: 52,
+    width: 50,
+    height: 50,
     borderRadius: 16,
-    backgroundColor: "#EEE8FF",
+    backgroundColor: LAVENDER,
   },
   skeletonInfo: { flex: 1, gap: 8 },
   skeletonTitle: {
-    width: "68%",
+    width: "65%",
     height: 14,
     borderRadius: 7,
     backgroundColor: "#E5DDF8",
   },
   skeletonLine: {
-    width: "90%",
-    height: 9,
+    width: "88%",
+    height: 10,
     borderRadius: 6,
     backgroundColor: "#EEEAF7",
   },
   skeletonLineShort: {
-    width: "58%",
-    height: 9,
+    width: "55%",
+    height: 10,
     borderRadius: 6,
     backgroundColor: "#EEEAF7",
   },
-  skeletonLineTiny: {
-    width: "38%",
-    height: 8,
-    borderRadius: 6,
-    backgroundColor: "#F1EDF9",
-  },
+
+  // Confirm Modal
   confirmBackdrop: {
     flex: 1,
-    backgroundColor: "rgba(15,10,30,0.48)",
+    backgroundColor: "rgba(24,12,48,0.52)",
     alignItems: "center",
     justifyContent: "center",
     padding: 22,
@@ -1267,7 +1536,7 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 420,
     backgroundColor: WHITE,
-    borderRadius: 25,
+    borderRadius: 26,
     padding: 22,
     alignItems: "center",
   },
@@ -1301,43 +1570,53 @@ const styles = StyleSheet.create({
   cancelButton: {
     flex: 1,
     minHeight: 48,
-    borderRadius: 13,
-    backgroundColor: "#F1EFF6",
+    borderRadius: 14,
+    backgroundColor: "#F3F4F6",
     alignItems: "center",
     justifyContent: "center",
   },
-  cancelText: { color: NAVY, fontSize: 13, fontWeight: "800" },
+  cancelText: { color: NAVY, fontSize: 13.5, fontWeight: "800" },
   confirmButton: {
     flex: 1.4,
     minHeight: 48,
-    borderRadius: 13,
+    borderRadius: 14,
     backgroundColor: PURPLE,
     alignItems: "center",
     justifyContent: "center",
   },
-  confirmButtonText: { color: WHITE, fontSize: 13, fontWeight: "900" },
+  confirmButtonText: { color: WHITE, fontSize: 13.5, fontWeight: "900" },
+
+  // Calendar Modal
   modalBackdrop: {
     flex: 1,
-    backgroundColor: "rgba(10,20,35,0.42)",
+    backgroundColor: "rgba(24,12,48,0.52)",
     justifyContent: "flex-end",
   },
   calendarSheet: {
     backgroundColor: WHITE,
-    borderTopLeftRadius: 30,
-    borderTopRightRadius: 30,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     paddingHorizontal: 20,
-    paddingTop: 22,
+    paddingTop: 14,
+  },
+  sheetHandle: {
+    width: 42,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: "#DDD6F3",
+    alignSelf: "center",
+    marginBottom: 12,
   },
   sheetHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
   },
-  sheetTitle: { color: NAVY, fontSize: 22, fontWeight: "900" },
+  sheetTitle: { color: NAVY, fontSize: 20, fontWeight: "900" },
   closeButton: {
     width: 38,
     height: 38,
-    borderRadius: 19,
+    borderRadius: 13,
     backgroundColor: BG,
     alignItems: "center",
     justifyContent: "center",
@@ -1346,18 +1625,18 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginTop: 18,
-    marginBottom: 14,
+    marginTop: 16,
+    marginBottom: 12,
   },
   monthButton: {
-    width: 46,
-    height: 46,
-    borderRadius: 14,
+    width: 42,
+    height: 42,
+    borderRadius: 13,
     backgroundColor: BG,
     alignItems: "center",
     justifyContent: "center",
   },
-  monthTitle: { color: NAVY, fontSize: 17, fontWeight: "900" },
+  monthTitle: { color: NAVY, fontSize: 16.5, fontWeight: "900" },
   calendarGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -1370,24 +1649,31 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     paddingVertical: 10,
   },
-  calendarDayBlank: { width: "14.285%", height: 46 },
+  calendarDayBlank: { width: "14.285%", height: 44 },
   calendarDay: {
     width: "14.285%",
-    height: 46,
+    height: 44,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 14,
+    borderRadius: 13,
   },
   calendarDayActive: { backgroundColor: PURPLE },
-  calendarDayText: { color: NAVY, fontSize: 15, fontWeight: "800" },
+  calendarDayToday: {
+    borderWidth: 1.5,
+    borderColor: PURPLE,
+  },
+  calendarDayText: { color: NAVY, fontSize: 14.5, fontWeight: "800" },
   calendarDayTextActive: { color: WHITE },
+  calendarDayTextToday: { color: PURPLE },
   selectDateButton: {
-    marginTop: 17,
-    height: 52,
+    marginTop: 16,
+    height: 50,
     borderRadius: 15,
     backgroundColor: PURPLE,
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
+    gap: 8,
   },
-  selectDateText: { color: WHITE, fontSize: 15, fontWeight: "900" },
+  selectDateText: { color: WHITE, fontSize: 14.5, fontWeight: "900" },
 });

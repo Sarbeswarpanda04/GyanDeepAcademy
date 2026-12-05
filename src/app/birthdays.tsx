@@ -1,36 +1,50 @@
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
+  Animated,
+  Easing,
   Image,
   Linking,
-  Pressable,
+  RefreshControl,
   ScrollView,
   Share,
   StatusBar,
   StyleSheet,
   Text,
+  TextInput,
+  TouchableOpacity,
   View,
 } from "react-native";
-import { Feather } from "@expo/vector-icons";
+import { Feather, Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
 import { router, useFocusEffect } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import ViewShot, { captureRef } from "react-native-view-shot";
 import * as Sharing from "expo-sharing";
 import { supabase } from "../lib/supabase";
+import AppAlert, { type AppAlertType } from "../components/AppAlert";
 
-const NAVY = "#172B4D";
-const BLUE = "#3979E8";
-const BG = "#F4F7FC";
-const MUTED = "#718096";
+const NAVY = "#241344";
+const PURPLE = "#611CD0";
+const PURPLE_DARK = "#44109D";
+const LAVENDER = "#EDE7FF";
+const BG = "#F6F3FF";
+const WHITE = "#FFFFFF";
+const MUTED = "#6B7280";
+const BORDER = "#E8E0F7";
 const PINK = "#E94D88";
-const today = new Date();
-today.setHours(0, 0, 0, 0);
+const PINK_DARK = "#C82D69";
+const PINK_SOFT = "#FCE8F1";
+const GOLD = "#D97706";
+const GOLD_SOFT = "#FEF3C7";
+const WHATSAPP = "#168A52";
+
+type FilterRange = "all" | "today" | "week" | "month";
 
 type Student = {
   id: string;
   institute_id: string;
   full_name: string;
-  roll_number: string;
   phone: string | null;
   date_of_birth: string | null;
   photo_path: string | null;
@@ -40,73 +54,237 @@ type Student = {
   photoUrl: string | null;
   nextBirthday: Date;
   daysUntil: number;
+  turningAge: number | null;
 };
 
-function birthdayDate(dob: string): Date {
-  const [, month, day] = dob.split("-").map(Number);
+function startOfToday(): Date {
+  const now = new Date();
+  now.setHours(0, 0, 0, 0);
+  return now;
+}
+
+function birthdayDetails(
+  dob: string,
+  today: Date,
+): { nextBirthday: Date; daysUntil: number; turningAge: number | null } {
+  const [birthYear, month, day] = dob.split("-").map(Number);
   const next = new Date(today.getFullYear(), month - 1, day);
   next.setHours(0, 0, 0, 0);
   if (next < today) next.setFullYear(today.getFullYear() + 1);
-  return next;
+
+  const daysUntil = Math.round((next.getTime() - today.getTime()) / 86400000);
+  const turningAge =
+    Number.isFinite(birthYear) && birthYear > 1950
+      ? next.getFullYear() - birthYear
+      : null;
+
+  return { nextBirthday: next, daysUntil, turningAge };
 }
-function daysBetween(a: Date, b: Date) {
-  return Math.round((b.getTime() - a.getTime()) / 86400000);
+
+function displayDate(value: Date): string {
+  return value.toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+    weekday: "short",
+  });
 }
-function displayDate(value: Date) {
-  return value.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "S";
+  return parts
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
 }
-function normalizePhone(phone: string) {
+
+function normalizePhone(phone: string): string {
   let digits = phone.replace(/\D/g, "");
   if (digits.length === 10) digits = `91${digits}`;
   return digits;
 }
-async function getPhotoUrl(path: string | null) {
-  if (!path) return null;
-  if (/^https?:\/\//i.test(path)) return path;
-  const cleanPath = path.replace(/^student-photos\//, "").replace(/^\/+/, "");
+
+async function getPhotoUrl(path: string | null): Promise<string | null> {
+  if (!path?.trim()) return null;
+  const raw = path.trim();
+
+  if (/^https?:\/\//i.test(raw) && !raw.includes("/storage/v1/object/")) {
+    return raw;
+  }
+  if (raw.startsWith("data:image/")) return raw;
+
+  const publicMarker = "/storage/v1/object/public/student-photos/";
+  const signMarker = "/storage/v1/object/sign/student-photos/";
+  const authMarker = "/storage/v1/object/authenticated/student-photos/";
+
+  if (raw.includes(publicMarker)) return raw;
+
+  let cleanPath = raw;
+  const privateMarker = [signMarker, authMarker].find((m) => raw.includes(m));
+  if (privateMarker) {
+    cleanPath = raw
+      .slice(raw.indexOf(privateMarker) + privateMarker.length)
+      .split("?")[0];
+  }
+
+  cleanPath = cleanPath
+    .split("?")[0]
+    .replace(/^student-photos\//, "")
+    .replace(/^\/+/, "");
+
+  try {
+    cleanPath = cleanPath
+      .split("/")
+      .map((seg) => decodeURIComponent(seg))
+      .join("/");
+  } catch {
+    // keep raw decoded path
+  }
+
+  if (!cleanPath) return null;
+
   const { data, error } = await supabase.storage
     .from("student-photos")
     .createSignedUrl(cleanPath, 3600);
-  if (error) {
-    console.warn("Birthday photo URL error", error.message);
+
+  if (error || !data?.signedUrl) {
+    console.warn("Birthday photo URL error", error?.message);
     return null;
   }
   return data.signedUrl;
 }
-function wishMessage(name: string) {
-  return `🎉🎂 Happy Birthday, ${name}! 🎂🎉\n\nWishing you a wonderful year filled with happiness, good health, confidence, and success in your studies. Keep learning, keep smiling, and keep shining! ✨📚\n\nWith warm wishes,\nGyanDeep Academy\n“Learn Today, Lead Tomorrow” 💙`;
+
+function wishMessage(name: string, institute: string): string {
+  return `🎉🎂 Happy Birthday, ${name}! 🎂🎉\n\nWishing you a wonderful year filled with happiness, good health, confidence, and success in your studies. Keep learning, keep smiling, and keep shining! ✨📚\n\nWith warm wishes,\n${institute}\n“Learn Today, Lead Tomorrow” 💜`;
 }
 
 export default function BirthdaysScreen() {
+  const insets = useSafeAreaInsets();
   const [students, setStudents] = useState<Student[]>([]);
   const [instituteName, setInstituteName] = useState("GyanDeep Academy");
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [sharingId, setSharingId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [rangeFilter, setRangeFilter] = useState<FilterRange>("all");
+  const [failedPhotos, setFailedPhotos] = useState<Record<string, boolean>>({});
+
+  // Birthday celebration animations
+  const floatAnim = useRef(new Animated.Value(0)).current;
+  const pulseAnim = useRef(new Animated.Value(1)).current;
+  const sparkleAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const floatLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(floatAnim, {
+          toValue: -5,
+          duration: 1600,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(floatAnim, {
+          toValue: 0,
+          duration: 1600,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+
+    const pulseLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, {
+          toValue: 1.07,
+          duration: 1100,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: 1,
+          duration: 1100,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+
+    const sparkleLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(sparkleAnim, {
+          toValue: 1,
+          duration: 1400,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(sparkleAnim, {
+          toValue: 0,
+          duration: 1400,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+
+    floatLoop.start();
+    pulseLoop.start();
+    sparkleLoop.start();
+
+    return () => {
+      floatLoop.stop();
+      pulseLoop.stop();
+      sparkleLoop.stop();
+    };
+  }, [floatAnim, pulseAnim, sparkleAnim]);
+
   const imageRefs = useRef<
     Record<string, React.ElementRef<typeof ViewShot> | null>
   >({});
 
-  const loadBirthdays = useCallback(async () => {
-    setLoading(true);
+  const [alert, setAlert] = useState<{
+    visible: boolean;
+    title: string;
+    message: string;
+    type: AppAlertType;
+  }>({
+    visible: false,
+    title: "",
+    message: "",
+    type: "info",
+  });
+
+  const showAlert = (
+    title: string,
+    message: string,
+    type: AppAlertType = "info",
+  ) => setAlert({ visible: true, title, message, type });
+
+  const loadBirthdays = useCallback(async (showLoader = true) => {
+    if (showLoader) setLoading(true);
     try {
       const { data: auth, error: authError } = await supabase.auth.getUser();
       if (authError) throw authError;
       if (!auth.user) throw new Error("Please sign in to view birthdays.");
+
       const { data: memberships, error: memberError } = await supabase
         .from("institute_members")
         .select("institute_id")
         .eq("user_id", auth.user.id);
+
       if (memberError) throw memberError;
       if (!memberships?.length)
         throw new Error("Your account is not linked to an institute.");
       if (memberships.length !== 1)
         throw new Error("Please select one active institute first.");
+
       const instituteId = memberships[0].institute_id;
+      const today = startOfToday();
+
       const [studentResult, classResult, instituteResult] = await Promise.all([
         supabase
           .from("institute_students")
           .select(
-            "id,institute_id,full_name,roll_number,phone,date_of_birth,photo_path,class_id,status",
+            "id,institute_id,full_name,phone,date_of_birth,photo_path,class_id,status",
           )
           .eq("institute_id", instituteId)
           .eq("status", "active")
@@ -121,80 +299,136 @@ export default function BirthdaysScreen() {
           .eq("id", instituteId)
           .maybeSingle(),
       ]);
+
       if (studentResult.error) throw studentResult.error;
       if (classResult.error) throw classResult.error;
       if (instituteResult.error) throw instituteResult.error;
+
       const classNames = new Map(
         (classResult.data ?? []).map((c: any) => [c.id, c.name]),
       );
+
       const mapped = await Promise.all(
         (studentResult.data ?? []).map(async (s: any) => {
-          const nextBirthday = birthdayDate(s.date_of_birth);
+          const { nextBirthday, daysUntil, turningAge } = birthdayDetails(
+            s.date_of_birth,
+            today,
+          );
           return {
             ...s,
             className: classNames.get(s.class_id) ?? "Class not assigned",
             photoUrl: await getPhotoUrl(s.photo_path),
             nextBirthday,
-            daysUntil: daysBetween(today, nextBirthday),
+            daysUntil,
+            turningAge,
           } as Student;
         }),
       );
+
       mapped.sort(
         (a, b) =>
           a.daysUntil - b.daysUntil || a.full_name.localeCompare(b.full_name),
       );
+
+      setFailedPhotos({});
       setStudents(mapped);
       setInstituteName(
         instituteResult.data?.name?.trim() || "GyanDeep Academy",
       );
     } catch (e) {
-      Alert.alert(
+      showAlert(
         "Unable to load birthdays",
         e instanceof Error ? e.message : "Please try again.",
+        "error",
       );
       setStudents([]);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
   useFocusEffect(
     useCallback(() => {
-      void loadBirthdays();
+      void loadBirthdays(true);
     }, [loadBirthdays]),
   );
+
+  const filteredStudents = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return students.filter((s) => {
+      if (rangeFilter === "today" && s.daysUntil !== 0) return false;
+      if (rangeFilter === "week" && s.daysUntil > 7) return false;
+      if (rangeFilter === "month" && s.daysUntil > 30) return false;
+      if (!q) return true;
+      return (
+        s.full_name.toLowerCase().includes(q) ||
+        s.className.toLowerCase().includes(q)
+      );
+    });
+  }, [students, query, rangeFilter]);
+
   const todays = useMemo(
-    () => students.filter((s) => s.daysUntil === 0),
-    [students],
+    () => filteredStudents.filter((s) => s.daysUntil === 0),
+    [filteredStudents],
   );
   const upcoming = useMemo(
-    () => students.filter((s) => s.daysUntil > 0),
+    () => filteredStudents.filter((s) => s.daysUntil > 0),
+    [filteredStudents],
+  );
+
+  const todayCountTotal = useMemo(
+    () => students.filter((s) => s.daysUntil === 0).length,
+    [students],
+  );
+  const thisWeekCountTotal = useMemo(
+    () => students.filter((s) => s.daysUntil > 0 && s.daysUntil <= 7).length,
     [students],
   );
 
   async function openWhatsApp(student: Student) {
     if (!student.phone) {
-      Alert.alert(
+      showAlert(
         "Phone number missing",
         "Add a phone number to this student's profile first.",
+        "warning",
       );
       return;
     }
     const phone = normalizePhone(student.phone);
     if (phone.length < 10) {
-      Alert.alert(
+      showAlert(
         "Invalid phone number",
         "Check the phone number saved in the student's profile.",
+        "warning",
       );
       return;
     }
-    const url = `https://wa.me/${phone}?text=${encodeURIComponent(wishMessage(student.full_name))}`;
+    const url = `https://wa.me/${phone}?text=${encodeURIComponent(
+      wishMessage(student.full_name, instituteName),
+    )}`;
     try {
       await Linking.openURL(url);
     } catch {
-      Alert.alert(
+      showAlert(
         "WhatsApp unavailable",
         "Install WhatsApp or check the phone number and try again.",
+        "error",
+      );
+    }
+  }
+
+  async function callStudent(student: Student) {
+    if (!student.phone) return;
+    const cleaned = student.phone.replace(/[^+\d]/g, "");
+    if (!cleaned) return;
+    try {
+      await Linking.openURL(`tel:${cleaned}`);
+    } catch {
+      showAlert(
+        "Unable to place call",
+        "Please check the phone number.",
+        "error",
       );
     }
   }
@@ -220,13 +454,14 @@ export default function BirthdaysScreen() {
         });
       } else {
         await Share.share({
-          message: `Birthday greeting for ${student.full_name}`,
+          message: wishMessage(student.full_name, instituteName),
         });
       }
     } catch (e) {
-      Alert.alert(
+      showAlert(
         "Unable to share image",
         e instanceof Error ? e.message : "Please try again.",
+        "error",
       );
     } finally {
       setSharingId(null);
@@ -240,78 +475,209 @@ export default function BirthdaysScreen() {
     student: Student;
     isToday: boolean;
   }) {
+    const showPhoto = Boolean(student.photoUrl && !failedPhotos[student.id]);
+    const isSoon = !isToday && student.daysUntil <= 3;
+
     return (
-      <View style={styles.studentCard}>
+      <View style={[styles.studentCard, isToday && styles.studentCardToday]}>
         <View style={styles.studentRow}>
-          {student.photoUrl ? (
-            <Image source={{ uri: student.photoUrl }} style={styles.avatar} />
-          ) : (
-            <View style={[styles.avatar, styles.avatarFallback]}>
-              <Feather name="user" size={25} color={BLUE} />
-            </View>
-          )}
+          <View style={styles.avatarWrap}>
+            {showPhoto ? (
+              <Image
+                source={{ uri: student.photoUrl! }}
+                style={[styles.avatar, isToday && styles.avatarToday]}
+                resizeMode="cover"
+                onError={() =>
+                  setFailedPhotos((prev) => ({ ...prev, [student.id]: true }))
+                }
+              />
+            ) : (
+              <LinearGradient
+                colors={
+                  isToday ? ["#FCE4EF", "#F8C8DE"] : [LAVENDER, "#DFD3FF"]
+                }
+                style={[
+                  styles.avatar,
+                  styles.avatarFallback,
+                  isToday && styles.avatarToday,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.avatarInitials,
+                    { color: isToday ? PINK : PURPLE },
+                  ]}
+                >
+                  {getInitials(student.full_name)}
+                </Text>
+              </LinearGradient>
+            )}
+
+            {isToday ? (
+              <Animated.View
+                style={[
+                  styles.avatarCrownBadge,
+                  { transform: [{ scale: pulseAnim }] },
+                ]}
+              >
+                <MaterialCommunityIcons
+                  name="cake-variant"
+                  size={13}
+                  color={WHITE}
+                />
+              </Animated.View>
+            ) : null}
+          </View>
+
           <View style={styles.studentInfo}>
-            <Text style={styles.studentName}>{student.full_name}</Text>
-            <Text style={styles.studentMeta}>
-              {student.className} · Roll {student.roll_number || "—"}
+            <Text style={styles.studentName} numberOfLines={1}>
+              {student.full_name}
             </Text>
-            <Text style={styles.birthdayDate}>
-              {isToday
-                ? "🎂 Birthday today!"
-                : `🎈 ${displayDate(student.nextBirthday)} · In ${student.daysUntil} day${student.daysUntil === 1 ? "" : "s"}`}
-            </Text>
+
+            <View style={styles.metaBadgeRow}>
+              <View style={styles.classBadge}>
+                <Ionicons name="school-outline" size={11} color={PURPLE} />
+                <Text style={styles.classBadgeText}>{student.className}</Text>
+              </View>
+            </View>
+
+            <View style={styles.dateBadgeRow}>
+              <View
+                style={[
+                  styles.datePill,
+                  isToday
+                    ? { backgroundColor: PINK_SOFT }
+                    : isSoon
+                      ? { backgroundColor: GOLD_SOFT }
+                      : { backgroundColor: LAVENDER },
+                ]}
+              >
+                <MaterialCommunityIcons
+                  name={isToday ? "party-popper" : "cake-layered"}
+                  size={13}
+                  color={isToday ? PINK : isSoon ? GOLD : PURPLE}
+                />
+                <Text
+                  style={[
+                    styles.birthdayDate,
+                    { color: isToday ? PINK : isSoon ? GOLD : PURPLE },
+                  ]}
+                >
+                  {isToday
+                    ? "Celebrating Today!"
+                    : student.daysUntil === 1
+                      ? `Tomorrow · ${displayDate(student.nextBirthday)}`
+                      : `${displayDate(student.nextBirthday)} · In ${student.daysUntil} days`}
+                </Text>
+              </View>
+            </View>
           </View>
         </View>
+
         {isToday && (
           <>
+            {/* Capturable Greeting Card */}
             <ViewShot
               ref={(ref) => {
                 imageRefs.current[student.id] = ref;
               }}
               options={{ format: "png", quality: 1 }}
-              style={styles.greetingImage}
+              style={styles.viewShotWrap}
             >
-              <View style={styles.greetingDecorTop}>
-                <Text style={styles.greetingEmoji}>🎉 🎂 🎈</Text>
-              </View>
-              <Text style={styles.greetingKicker}>
-                A SPECIAL DAY TO CELEBRATE
-              </Text>
-              <Text style={styles.greetingTitle}>Happy Birthday!</Text>
-              <Text style={styles.greetingName}>{student.full_name}</Text>
-              <Text style={styles.greetingMessage}>
-                May your year be full of joy, bright ideas and wonderful
-                achievements.
-              </Text>
-              <View style={styles.greetingDivider} />
-              <Text style={styles.greetingInstitute}>{instituteName}</Text>
-              <Text style={styles.greetingTagline}>
-                Learn Today, Lead Tomorrow
-              </Text>
-              <Text style={styles.greetingEmojiBottom}>✨ 💙 ✨</Text>
+              <LinearGradient
+                colors={["#FFF1F8", "#F9EFFF", "#ECE3FF"]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.greetingImage}
+              >
+                <View style={styles.greetingTopBadge}>
+                  <Text style={styles.greetingEmoji}>🎂 🎉 🎈 ✨</Text>
+                </View>
+
+                <Text style={styles.greetingKicker}>
+                  A SPECIAL DAY TO CELEBRATE
+                </Text>
+
+                <Text style={styles.greetingTitle}>Happy Birthday!</Text>
+
+                {showPhoto ? (
+                  <View style={styles.cardPhotoFrame}>
+                    <Image
+                      source={{ uri: student.photoUrl! }}
+                      style={styles.cardStudentPhoto}
+                      resizeMode="cover"
+                    />
+                  </View>
+                ) : (
+                  <View style={styles.cardInitialCircle}>
+                    <Text style={styles.cardInitialText}>
+                      {getInitials(student.full_name)}
+                    </Text>
+                  </View>
+                )}
+
+                <Text style={styles.greetingName}>{student.full_name}</Text>
+
+                <View style={styles.greetingClassPill}>
+                  <Text style={styles.greetingClassLine}>
+                    {student.className}
+                    {student.turningAge
+                      ? ` · Turning ${student.turningAge}`
+                      : ""}
+                  </Text>
+                </View>
+
+                <Text style={styles.greetingMessage}>
+                  May your year ahead be filled with joy, bright ideas,
+                  confidence, and wonderful achievements!
+                </Text>
+
+                <View style={styles.greetingDivider} />
+
+                <Text style={styles.greetingInstitute}>{instituteName}</Text>
+                <Text style={styles.greetingTagline}>
+                  Learn Today, Lead Tomorrow ✨
+                </Text>
+              </LinearGradient>
             </ViewShot>
+
+            {/* Quick Action Buttons */}
             <View style={styles.actionsRow}>
-              <Pressable
+              <TouchableOpacity
+                activeOpacity={0.85}
                 style={[styles.actionButton, styles.whatsappButton]}
                 onPress={() => void openWhatsApp(student)}
               >
-                <Feather name="message-circle" size={16} color="#FFFFFF" />
-                <Text style={styles.actionText}>WhatsApp wish</Text>
-              </Pressable>
-              <Pressable
+                <Ionicons name="logo-whatsapp" size={16} color={WHITE} />
+                <Text style={styles.actionText}>Wish on WhatsApp</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                activeOpacity={0.85}
                 style={[styles.actionButton, styles.imageButton]}
                 onPress={() => void shareBirthdayImage(student)}
                 disabled={sharingId === student.id}
               >
                 {sharingId === student.id ? (
-                  <ActivityIndicator size="small" color={NAVY} />
+                  <ActivityIndicator size="small" color={PURPLE} />
                 ) : (
-                  <Feather name="image" size={16} color={NAVY} />
+                  <Ionicons name="share-social" size={16} color={PURPLE} />
                 )}
-                <Text style={[styles.actionText, { color: NAVY }]}>
-                  Share image
+                <Text style={[styles.actionText, { color: PURPLE }]}>
+                  Share Card
                 </Text>
-              </Pressable>
+              </TouchableOpacity>
+
+              {student.phone ? (
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  style={styles.callIconBtn}
+                  onPress={() => void callStudent(student)}
+                  accessibilityLabel={`Call ${student.full_name}`}
+                >
+                  <Ionicons name="call" size={16} color={NAVY} />
+                </TouchableOpacity>
+              ) : null}
             </View>
           </>
         )}
@@ -319,301 +685,835 @@ export default function BirthdaysScreen() {
     );
   }
 
+  const filterTabs: { key: FilterRange; label: string; count: number }[] = [
+    { key: "all", label: "All", count: students.length },
+    { key: "today", label: "Today", count: todayCountTotal },
+    {
+      key: "week",
+      label: "This Week",
+      count: students.filter((s) => s.daysUntil <= 7).length,
+    },
+    {
+      key: "month",
+      label: "This Month",
+      count: students.filter((s) => s.daysUntil <= 30).length,
+    },
+  ];
+
+  const sparkleOpacity = sparkleAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.45, 1],
+  });
+
   return (
     <View style={styles.screen}>
-      <StatusBar barStyle="dark-content" backgroundColor={BG} />
-      <View style={styles.header}>
-        <Pressable style={styles.backButton} onPress={() => router.back()}>
-          <Feather name="arrow-left" size={22} color={NAVY} />
-        </Pressable>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>Student birthdays</Text>
-          <Text style={styles.headerSubtitle}>
-            {new Date().toLocaleDateString("en-IN", {
-              weekday: "long",
-              day: "numeric",
-              month: "long",
-            })}
-          </Text>
+      <StatusBar barStyle="light-content" backgroundColor={PINK_DARK} />
+
+      <LinearGradient
+        colors={["#D93877", "#8B1EC4", PURPLE_DARK]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={[styles.header, { paddingTop: Math.max(insets.top, 12) + 8 }]}
+      >
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.confettiOrbOne,
+            { opacity: sparkleOpacity, transform: [{ translateY: floatAnim }] },
+          ]}
+        />
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.confettiOrbTwo, { opacity: sparkleOpacity }]}
+        />
+
+        <View style={styles.headerTopRow}>
+          <TouchableOpacity
+            activeOpacity={0.8}
+            style={styles.backButton}
+            onPress={() => router.back()}
+            accessibilityLabel="Go back"
+          >
+            <Feather name="arrow-left" size={20} color={WHITE} />
+          </TouchableOpacity>
+
+          <View style={{ flex: 1 }}>
+            <Text style={styles.eyebrow}>BIRTHDAY CORNER</Text>
+            <Text style={styles.headerTitle}>Student Birthdays</Text>
+            <Text style={styles.headerSubtitle}>
+              {new Date().toLocaleDateString("en-IN", {
+                weekday: "long",
+                day: "numeric",
+                month: "long",
+              })}
+            </Text>
+          </View>
+
+          <TouchableOpacity
+            activeOpacity={0.8}
+            style={styles.refreshButton}
+            onPress={() => void loadBirthdays(false)}
+            accessibilityLabel="Refresh birthdays"
+          >
+            <Ionicons name="refresh" size={19} color={WHITE} />
+          </TouchableOpacity>
         </View>
-        <Pressable
-          style={styles.refreshButton}
-          onPress={() => void loadBirthdays()}
-        >
-          <Feather name="refresh-cw" size={18} color={BLUE} />
-        </Pressable>
-      </View>
+
+        {/* Birthday Celebration Strip */}
+        <View style={styles.heroStrip}>
+          <View style={styles.heroTopRow}>
+            <Animated.View
+              style={[
+                styles.heroIcon,
+                { transform: [{ translateY: floatAnim }, { scale: pulseAnim }] },
+              ]}
+            >
+              <MaterialCommunityIcons
+                name="cake-variant"
+                size={24}
+                color={PINK_DARK}
+              />
+            </Animated.View>
+
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <View style={styles.heroTitleRow}>
+                <Text style={styles.heroTitle} numberOfLines={1}>
+                  {todayCountTotal > 0
+                    ? `${todayCountTotal} Birthday${todayCountTotal === 1 ? "" : "s"} Today!`
+                    : "Birthday Celebrations"}
+                </Text>
+                <Animated.View style={{ opacity: sparkleOpacity }}>
+                  <Ionicons name="sparkles" size={15} color="#FDE68A" />
+                </Animated.View>
+              </View>
+              <Text style={styles.heroSub} numberOfLines={1}>
+                {todayCountTotal > 0
+                  ? "Send a wish or share a greeting card"
+                  : thisWeekCountTotal > 0
+                    ? `${thisWeekCountTotal} student${thisWeekCountTotal === 1 ? "" : "s"} celebrating this week`
+                    : `Upcoming birthdays · ${instituteName}`}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.heroCounters}>
+            <View
+              style={[
+                styles.heroCountBox,
+                todayCountTotal > 0 && styles.heroCountBoxActive,
+              ]}
+            >
+              <Text style={styles.heroCountNumber}>{todayCountTotal}</Text>
+              <Text style={styles.heroCountLabel} numberOfLines={1}>
+                TODAY
+              </Text>
+            </View>
+            <View style={styles.heroCountBox}>
+              <Text style={styles.heroCountNumber}>{thisWeekCountTotal}</Text>
+              <Text style={styles.heroCountLabel} numberOfLines={1}>
+                THIS WEEK
+              </Text>
+            </View>
+          </View>
+        </View>
+      </LinearGradient>
+
       {loading ? (
         <View style={styles.loading}>
-          <ActivityIndicator size="large" color={BLUE} />
+          <Animated.View style={{ transform: [{ scale: pulseAnim }] }}>
+            <View style={styles.loadingCakeWrap}>
+              <MaterialCommunityIcons
+                name="cake-variant"
+                size={34}
+                color={PINK}
+              />
+            </View>
+          </Animated.View>
           <Text style={styles.muted}>Finding upcoming birthdays…</Text>
         </View>
       ) : (
-        <ScrollView
-          contentContainerStyle={styles.content}
-          showsVerticalScrollIndicator={false}
-        >
-          <View style={styles.hero}>
-            <View style={styles.heroIcon}>
-              <Feather name="gift" size={27} color="#FFFFFF" />
+        <View style={{ flex: 1 }}>
+          {/* Search & Timeframe Filter */}
+          <View style={styles.controlsWrap}>
+            <View style={styles.searchBox}>
+              <Ionicons name="search" size={17} color={MUTED} />
+              <TextInput
+                value={query}
+                onChangeText={setQuery}
+                placeholder="Search student name or class…"
+                placeholderTextColor="#9CA3AF"
+                style={styles.searchInput}
+              />
+              {query.length > 0 && (
+                <TouchableOpacity onPress={() => setQuery("")}>
+                  <Ionicons name="close-circle" size={18} color={MUTED} />
+                </TouchableOpacity>
+              )}
             </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.heroTitle}>Make their day special</Text>
-              <Text style={styles.heroSub}>
-                Celebrate every student at {instituteName}.
-              </Text>
-            </View>
-            <View style={styles.heroCount}>
-              <Text style={styles.heroCountNumber}>{todays.length}</Text>
-              <Text style={styles.heroCountLabel}>TODAY</Text>
+
+            <View style={styles.filterWrap}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.filterPillsRow}
+              >
+                {filterTabs.map((tab) => {
+                  const active = rangeFilter === tab.key;
+                  return (
+                    <TouchableOpacity
+                      key={tab.key}
+                      activeOpacity={0.8}
+                      onPress={() => setRangeFilter(tab.key)}
+                      style={[styles.pill, active && styles.pillActive]}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.pillText,
+                          active && styles.pillTextActive,
+                        ]}
+                      >
+                        {tab.label}
+                      </Text>
+                      <View
+                        style={[
+                          styles.pillCountBadge,
+                          active && styles.pillCountBadgeActive,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.pillCountText,
+                            active && styles.pillCountTextActive,
+                          ]}
+                        >
+                          {tab.count}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
             </View>
           </View>
-          <View style={styles.sectionHeading}>
-            <View>
-              <Text style={styles.sectionTitle}>🎉 Today's birthdays</Text>
-              <Text style={styles.sectionSubtitle}>
-                Send a little happiness their way
-              </Text>
-            </View>
-            <View style={styles.countPill}>
-              <Text style={styles.countPillText}>{todays.length}</Text>
-            </View>
-          </View>
-          {todays.length ? (
-            todays.map((s) => (
-              <StudentBirthday key={s.id} student={s} isToday />
-            ))
-          ) : (
-            <View style={styles.emptyCard}>
-              <View style={styles.emptyIcon}>
-                <Feather name="calendar" size={24} color={BLUE} />
+
+          <ScrollView
+            contentContainerStyle={[
+              styles.content,
+              { paddingBottom: Math.max(insets.bottom, 16) + 24 },
+            ]}
+            showsVerticalScrollIndicator={false}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => {
+                  setRefreshing(true);
+                  void loadBirthdays(false);
+                }}
+                tintColor={PINK}
+              />
+            }
+          >
+            {/* Today's Birthdays Section */}
+            <View style={styles.sectionHeading}>
+              <View style={styles.sectionTitleRow}>
+                <View
+                  style={[
+                    styles.sectionIconBadge,
+                    { backgroundColor: PINK_SOFT },
+                  ]}
+                >
+                  <MaterialCommunityIcons
+                    name="party-popper"
+                    size={16}
+                    color={PINK}
+                  />
+                </View>
+                <View>
+                  <Text style={styles.sectionTitle}>Today&apos;s birthdays</Text>
+                  <Text style={styles.sectionSubtitle}>
+                    Send a wish or share a greeting card
+                  </Text>
+                </View>
               </View>
-              <Text style={styles.emptyTitle}>No birthdays today</Text>
-              <Text style={styles.emptyText}>
-                There are no student birthdays today. Check the upcoming list
-                below.
-              </Text>
+              <View style={[styles.countPill, { backgroundColor: PINK_SOFT }]}>
+                <Text style={[styles.countPillText, { color: PINK }]}>
+                  {todays.length}
+                </Text>
+              </View>
             </View>
-          )}
-          <View style={[styles.sectionHeading, { marginTop: 25 }]}>
-            <View>
-              <Text style={styles.sectionTitle}>🗓️ Coming up</Text>
-              <Text style={styles.sectionSubtitle}>
-                Upcoming student birthdays, in date order
-              </Text>
+
+            {todays.length ? (
+              todays.map((s) => (
+                <StudentBirthday key={s.id} student={s} isToday />
+              ))
+            ) : (
+              <View style={styles.emptyCard}>
+                <View style={styles.emptyIcon}>
+                  <MaterialCommunityIcons
+                    name="cake-variant-outline"
+                    size={26}
+                    color={PINK}
+                  />
+                </View>
+                <Text style={styles.emptyTitle}>No birthdays today</Text>
+                <Text style={styles.emptyText}>
+                  {query || rangeFilter !== "all"
+                    ? "No matching birthdays today for this filter."
+                    : "There are no student birthdays today. Check the upcoming list below."}
+                </Text>
+              </View>
+            )}
+
+            {/* Upcoming Birthdays Section */}
+            <View style={[styles.sectionHeading, { marginTop: 22 }]}>
+              <View style={styles.sectionTitleRow}>
+                <View
+                  style={[
+                    styles.sectionIconBadge,
+                    { backgroundColor: LAVENDER },
+                  ]}
+                >
+                  <MaterialCommunityIcons
+                    name="balloon"
+                    size={16}
+                    color={PURPLE}
+                  />
+                </View>
+                <View>
+                  <Text style={styles.sectionTitle}>Upcoming birthdays</Text>
+                  <Text style={styles.sectionSubtitle}>
+                    Next student celebrations on the calendar
+                  </Text>
+                </View>
+              </View>
+              <View style={styles.countPill}>
+                <Text style={styles.countPillText}>{upcoming.length}</Text>
+              </View>
             </View>
-            <View style={styles.countPill}>
-              <Text style={styles.countPillText}>{upcoming.length}</Text>
-            </View>
-          </View>
-          {upcoming.length ? (
-            upcoming.map((s) => (
-              <StudentBirthday key={s.id} student={s} isToday={false} />
-            ))
-          ) : (
-            <View style={styles.emptyCard}>
-              <Text style={styles.emptyTitle}>No upcoming birthdays found</Text>
-              <Text style={styles.emptyText}>
-                Students with a date of birth will appear here.
-              </Text>
-            </View>
-          )}
-          <Text style={styles.footer}>
-            GyanDeep Academy · Learn Today, Lead Tomorrow
-          </Text>
-        </ScrollView>
+
+            {upcoming.length ? (
+              upcoming.map((s) => (
+                <StudentBirthday key={s.id} student={s} isToday={false} />
+              ))
+            ) : (
+              <View style={styles.emptyCard}>
+                <View
+                  style={[styles.emptyIcon, { backgroundColor: LAVENDER }]}
+                >
+                  <MaterialCommunityIcons
+                    name="calendar-heart"
+                    size={26}
+                    color={PURPLE}
+                  />
+                </View>
+                <Text style={styles.emptyTitle}>
+                  No upcoming birthdays found
+                </Text>
+                <Text style={styles.emptyText}>
+                  {query || rangeFilter !== "all"
+                    ? "Try clearing your search or selecting All."
+                    : "Active students with a saved date of birth will appear here."}
+                </Text>
+              </View>
+            )}
+
+            <Text style={styles.footer}>
+              {instituteName} · Learn Today, Lead Tomorrow
+            </Text>
+          </ScrollView>
+        </View>
       )}
+
+      <AppAlert
+        visible={alert.visible}
+        title={alert.title}
+        message={alert.message}
+        type={alert.type}
+        confirmLabel="OK"
+        onConfirm={() => setAlert((a) => ({ ...a, visible: false }))}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: BG },
+
   header: {
-    paddingTop: 35,
-    paddingHorizontal: 16,
-    paddingBottom: 14,
+    paddingHorizontal: 18,
+    paddingBottom: 18,
+    borderBottomLeftRadius: 28,
+    borderBottomRightRadius: 28,
+    gap: 14,
+    overflow: "hidden",
+  },
+  confettiOrbOne: {
+    position: "absolute",
+    top: -18,
+    right: -14,
+    width: 110,
+    height: 110,
+    borderRadius: 55,
+    backgroundColor: "rgba(255, 224, 130, 0.14)",
+  },
+  confettiOrbTwo: {
+    position: "absolute",
+    bottom: -26,
+    left: 24,
+    width: 86,
+    height: 86,
+    borderRadius: 43,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+  },
+  headerTopRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-    backgroundColor: "#FFFFFF",
-    borderBottomWidth: 1,
-    borderBottomColor: "#E8EDF5",
   },
   backButton: {
     width: 40,
     height: 40,
-    borderRadius: 14,
-    backgroundColor: BG,
+    borderRadius: 13,
+    backgroundColor: "rgba(255,255,255,0.18)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.26)",
     alignItems: "center",
     justifyContent: "center",
   },
   refreshButton: {
     width: 40,
     height: 40,
-    borderRadius: 14,
-    backgroundColor: "#EAF2FF",
+    borderRadius: 13,
+    backgroundColor: "rgba(255,255,255,0.18)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.26)",
     alignItems: "center",
     justifyContent: "center",
   },
-  headerTitle: { color: NAVY, fontSize: 20, fontWeight: "900" },
-  headerSubtitle: { color: MUTED, fontSize: 12, marginTop: 3 },
-  content: { padding: 16, paddingBottom: 36 },
-  hero: {
-    borderRadius: 22,
-    padding: 18,
-    backgroundColor: NAVY,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    overflow: "hidden",
-  },
-  heroIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 16,
-    backgroundColor: PINK,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  heroTitle: { color: "#FFFFFF", fontSize: 17, fontWeight: "900" },
-  heroSub: { color: "#D7E2F1", fontSize: 12, marginTop: 5, lineHeight: 17 },
-  heroCount: {
-    minWidth: 55,
-    alignItems: "center",
-    padding: 8,
-    borderRadius: 14,
-    backgroundColor: "#FFFFFF1C",
-  },
-  heroCountNumber: { color: "#FFFFFF", fontSize: 23, fontWeight: "900" },
-  heroCountLabel: {
-    color: "#D7E2F1",
+  eyebrow: {
+    color: "#FFE0EC",
     fontSize: 9,
     fontWeight: "900",
-    letterSpacing: 1,
+    letterSpacing: 1.5,
   },
+  headerTitle: {
+    color: WHITE,
+    fontSize: 23,
+    fontWeight: "900",
+    letterSpacing: -0.4,
+    marginTop: 2,
+  },
+  headerSubtitle: { color: "#F7E6FF", fontSize: 11.5, marginTop: 2 },
+
+  heroStrip: {
+    borderRadius: 20,
+    padding: 13,
+    backgroundColor: "rgba(255,255,255,0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.26)",
+    gap: 11,
+  },
+  heroTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 11,
+  },
+  heroIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: "#FFF1F7",
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#4A0A26",
+    shadowOpacity: 0.16,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
+  },
+  heroTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  heroTitle: {
+    color: WHITE,
+    fontSize: 15,
+    fontWeight: "900",
+    flexShrink: 1,
+  },
+  heroSub: { color: "#F7E6FF", fontSize: 11.5, marginTop: 2 },
+  heroCounters: {
+    flexDirection: "row",
+    gap: 9,
+  },
+  heroCountBox: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 13,
+    backgroundColor: "rgba(255,255,255,0.16)",
+  },
+  heroCountBoxActive: {
+    backgroundColor: "rgba(255,255,255,0.28)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.45)",
+  },
+  heroCountNumber: { color: WHITE, fontSize: 16, fontWeight: "900" },
+  heroCountLabel: {
+    color: "#FFE4F0",
+    fontSize: 9.5,
+    fontWeight: "900",
+    letterSpacing: 0.6,
+  },
+
+  controlsWrap: {
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    gap: 10,
+  },
+  searchBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: BORDER,
+    backgroundColor: WHITE,
+    paddingHorizontal: 13,
+    height: 44,
+  },
+  searchInput: {
+    flex: 1,
+    color: NAVY,
+    fontSize: 13.5,
+    paddingVertical: 0,
+  },
+  filterWrap: {
+    height: 36,
+    justifyContent: "center",
+  },
+  filterPillsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingRight: 8,
+  },
+  pill: {
+    height: 34,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: WHITE,
+    borderRadius: 11,
+    paddingHorizontal: 11,
+    borderWidth: 1,
+    borderColor: BORDER,
+  },
+  pillActive: {
+    backgroundColor: PINK,
+    borderColor: PINK,
+  },
+  pillText: {
+    color: NAVY,
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  pillTextActive: { color: WHITE },
+  pillCountBadge: {
+    minWidth: 19,
+    height: 19,
+    borderRadius: 6,
+    paddingHorizontal: 5,
+    backgroundColor: PINK_SOFT,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  pillCountBadgeActive: {
+    backgroundColor: "rgba(255,255,255,0.24)",
+  },
+  pillCountText: {
+    color: PINK,
+    fontSize: 10.5,
+    fontWeight: "900",
+  },
+  pillCountTextActive: { color: WHITE },
+
+  content: { paddingHorizontal: 16, paddingTop: 12 },
+
   sectionHeading: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginTop: 24,
-    marginBottom: 12,
+    marginBottom: 11,
   },
-  sectionTitle: { color: NAVY, fontSize: 18, fontWeight: "900" },
-  sectionSubtitle: { color: MUTED, fontSize: 12, marginTop: 4 },
-  countPill: {
-    minWidth: 30,
-    height: 30,
-    borderRadius: 15,
-    paddingHorizontal: 9,
-    backgroundColor: "#E7EEFF",
+  sectionTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  sectionIconBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
   },
-  countPillText: { color: BLUE, fontWeight: "900" },
+  sectionTitle: { color: NAVY, fontSize: 17, fontWeight: "900" },
+  sectionSubtitle: { color: MUTED, fontSize: 11.5, marginTop: 1 },
+  countPill: {
+    minWidth: 30,
+    height: 28,
+    borderRadius: 10,
+    paddingHorizontal: 9,
+    backgroundColor: LAVENDER,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  countPillText: { color: PURPLE, fontSize: 13, fontWeight: "900" },
+
   studentCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 20,
+    backgroundColor: WHITE,
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: "#E6ECF4",
+    borderColor: BORDER,
     padding: 13,
     marginBottom: 12,
-    shadowColor: NAVY,
-    shadowOpacity: 0.04,
-    shadowRadius: 8,
+    shadowColor: PURPLE_DARK,
+    shadowOpacity: 0.045,
+    shadowRadius: 9,
     shadowOffset: { width: 0, height: 3 },
     elevation: 1,
   },
-  studentRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+  studentCardToday: {
+    borderColor: "#F5B8D2",
+    borderWidth: 1.5,
+  },
+  studentRow: { flexDirection: "row", alignItems: "center", gap: 13 },
+  avatarWrap: {
+    position: "relative",
+    width: 64,
+    height: 64,
+  },
   avatar: {
-    width: 58,
-    height: 58,
-    borderRadius: 18,
-    backgroundColor: "#E8F0FF",
+    width: 64,
+    height: 64,
+    borderRadius: 20,
+    backgroundColor: LAVENDER,
+  },
+  avatarToday: {
+    borderWidth: 2.5,
+    borderColor: PINK,
   },
   avatarFallback: { alignItems: "center", justifyContent: "center" },
-  studentInfo: { flex: 1, minWidth: 0 },
-  studentName: { color: NAVY, fontSize: 15, fontWeight: "900" },
-  studentMeta: { color: MUTED, fontSize: 12, marginTop: 4 },
-  birthdayDate: { color: PINK, fontSize: 12, fontWeight: "800", marginTop: 6 },
-  greetingImage: {
-    marginTop: 14,
-    borderRadius: 16,
-    overflow: "hidden",
-    paddingHorizontal: 15,
-    paddingVertical: 14,
-    alignItems: "center",
-    backgroundColor: "#FCE8F0",
-    borderWidth: 1,
-    borderColor: "#F4C6D8",
-  },
-  greetingDecorTop: { width: "100%", alignItems: "center", paddingBottom: 5 },
-  greetingEmoji: { fontSize: 20 },
-  greetingKicker: {
-    color: "#A53C6B",
-    fontSize: 8,
+  avatarInitials: {
+    fontSize: 21,
     fontWeight: "900",
-    letterSpacing: 1.4,
+  },
+  avatarCrownBadge: {
+    position: "absolute",
+    bottom: -3,
+    right: -3,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: PINK,
+    borderWidth: 2,
+    borderColor: WHITE,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  studentInfo: { flex: 1, minWidth: 0 },
+  studentName: { color: NAVY, fontSize: 16, fontWeight: "900" },
+  metaBadgeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginTop: 5,
+  },
+  classBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: LAVENDER,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 7,
+  },
+  classBadgeText: {
+    color: PURPLE,
+    fontSize: 11,
+    fontWeight: "800",
+  },
+  dateBadgeRow: {
+    flexDirection: "row",
+    marginTop: 6,
+  },
+  datePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 8.5,
+    paddingVertical: 3.5,
+    borderRadius: 8,
+  },
+  birthdayDate: { fontSize: 11.5, fontWeight: "800" },
+
+  // Greeting Card (ViewShot)
+  viewShotWrap: {
+    marginTop: 14,
+    borderRadius: 18,
+    overflow: "hidden",
+  },
+  greetingImage: {
+    borderRadius: 18,
+    paddingHorizontal: 16,
+    paddingVertical: 18,
+    alignItems: "center",
+    borderWidth: 1.5,
+    borderColor: "#F3C4D8",
+  },
+  greetingTopBadge: {
+    backgroundColor: "rgba(255,255,255,0.85)",
+    paddingHorizontal: 14,
+    paddingVertical: 4,
+    borderRadius: 20,
+    marginBottom: 6,
+  },
+  greetingEmoji: { fontSize: 18 },
+  greetingKicker: {
+    color: "#9D3566",
+    fontSize: 8.5,
+    fontWeight: "900",
+    letterSpacing: 1.5,
+  },
+  greetingTitle: {
+    color: NAVY,
+    fontSize: 24,
+    fontWeight: "900",
     marginTop: 3,
   },
-  greetingTitle: { color: NAVY, fontSize: 23, fontWeight: "900", marginTop: 5 },
-  greetingName: {
-    color: PINK,
-    fontSize: 20,
-    fontWeight: "900",
-    textAlign: "center",
-    marginTop: 2,
-  },
-  greetingMessage: {
-    color: "#5D5362",
-    fontSize: 11,
-    textAlign: "center",
-    lineHeight: 16,
-    marginTop: 7,
-    maxWidth: 270,
-  },
-  greetingDivider: {
-    width: 50,
-    height: 2,
-    borderRadius: 2,
-    backgroundColor: PINK,
+  cardPhotoFrame: {
+    width: 78,
+    height: 78,
+    borderRadius: 39,
+    borderWidth: 3,
+    borderColor: PINK,
+    overflow: "hidden",
+    backgroundColor: WHITE,
     marginTop: 10,
     marginBottom: 8,
   },
-  greetingInstitute: { color: NAVY, fontSize: 12, fontWeight: "900" },
-  greetingTagline: { color: "#7C7180", fontSize: 9, marginTop: 3 },
-  greetingEmojiBottom: { fontSize: 14, marginTop: 8 },
-  actionsRow: { flexDirection: "row", gap: 9, marginTop: 12 },
+  cardStudentPhoto: {
+    width: "100%",
+    height: "100%",
+  },
+  cardInitialCircle: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: WHITE,
+    borderWidth: 2.5,
+    borderColor: PINK,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 10,
+    marginBottom: 8,
+  },
+  cardInitialText: {
+    color: PINK,
+    fontSize: 24,
+    fontWeight: "900",
+  },
+  greetingName: {
+    color: PINK_DARK,
+    fontSize: 20,
+    fontWeight: "900",
+    textAlign: "center",
+  },
+  greetingClassPill: {
+    backgroundColor: "rgba(97, 28, 208, 0.1)",
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 10,
+    marginTop: 4,
+  },
+  greetingClassLine: {
+    color: PURPLE,
+    fontSize: 11,
+    fontWeight: "800",
+  },
+  greetingMessage: {
+    color: "#4B4453",
+    fontSize: 11.5,
+    textAlign: "center",
+    lineHeight: 17,
+    marginTop: 9,
+    maxWidth: 280,
+  },
+  greetingDivider: {
+    width: 48,
+    height: 2.5,
+    borderRadius: 2,
+    backgroundColor: PINK,
+    marginTop: 12,
+    marginBottom: 8,
+  },
+  greetingInstitute: { color: NAVY, fontSize: 12.5, fontWeight: "900" },
+  greetingTagline: {
+    color: "#6B6275",
+    fontSize: 10,
+    fontWeight: "700",
+    marginTop: 2,
+  },
+
+  // Actions
+  actionsRow: { flexDirection: "row", gap: 8, marginTop: 12 },
   actionButton: {
     flex: 1,
     minHeight: 43,
     borderRadius: 13,
-    paddingHorizontal: 9,
+    paddingHorizontal: 10,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 7,
+    gap: 6,
   },
-  whatsappButton: { backgroundColor: "#168B55" },
+  whatsappButton: { backgroundColor: WHATSAPP },
   imageButton: {
-    backgroundColor: "#EEF3FA",
+    backgroundColor: LAVENDER,
     borderWidth: 1,
-    borderColor: "#DDE6F1",
+    borderColor: "#DDD0FF",
   },
-  actionText: { color: "#FFFFFF", fontSize: 12, fontWeight: "800" },
+  callIconBtn: {
+    width: 43,
+    height: 43,
+    borderRadius: 13,
+    backgroundColor: "#F3F4F6",
+    borderWidth: 1,
+    borderColor: BORDER,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  actionText: { color: WHITE, fontSize: 12.5, fontWeight: "800" },
+
   emptyCard: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: WHITE,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: "#E6ECF4",
+    borderColor: BORDER,
     padding: 22,
     alignItems: "center",
   },
   emptyIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 16,
-    backgroundColor: "#EAF2FF",
+    width: 50,
+    height: 50,
+    borderRadius: 17,
+    backgroundColor: PINK_SOFT,
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 10,
@@ -629,15 +1529,24 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
     textAlign: "center",
-    marginTop: 6,
+    marginTop: 5,
   },
-  muted: { color: MUTED, marginTop: 12 },
+  loadingCakeWrap: {
+    width: 68,
+    height: 68,
+    borderRadius: 24,
+    backgroundColor: PINK_SOFT,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  muted: { color: MUTED, marginTop: 12, fontSize: 13, fontWeight: "700" },
   loading: { flex: 1, alignItems: "center", justifyContent: "center" },
   footer: {
     color: MUTED,
     fontSize: 11,
+    fontWeight: "600",
     textAlign: "center",
-    marginTop: 20,
+    marginTop: 22,
     marginBottom: 8,
   },
 });

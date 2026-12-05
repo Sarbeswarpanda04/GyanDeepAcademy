@@ -3,16 +3,20 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
+  Share,
   StatusBar,
   StyleSheet,
   Text,
   TextInput,
+  TouchableOpacity,
   View,
 } from "react-native";
-import { Feather } from "@expo/vector-icons";
+import { Feather, Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -20,11 +24,17 @@ import { supabase } from "../../lib/supabase";
 
 const PURPLE = "#611CD0";
 const PURPLE_DARK = "#44109D";
+const PURPLE_BRIGHT = "#4C02F7";
+const LAVENDER = "#EDE7FF";
+const NAVY = "#241344";
 const BG = "#F3F3FF";
 const WHITE = "#FFFFFF";
-const TEXT = "#241344";
-const MUTED = "#718096";
+const MUTED = "#6B7280";
 const BORDER = "#E8E3F5";
+const GREEN = "#16845D";
+const GREEN_SOFT = "#E7F8F0";
+const RED = "#D94356";
+const RED_SOFT = "#FFF0F2";
 
 type GroupType = "common" | "class" | "teachers";
 type ClassRow = { id: string; name: string };
@@ -40,35 +50,58 @@ type GroupRow = {
   institute_classes?: { name: string } | null;
 };
 
+type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
+
 const TYPES: {
   key: GroupType;
   label: string;
-  icon: keyof typeof Feather.glyphMap;
+  sub: string;
+  icon: IoniconName;
 }[] = [
-  { key: "common", label: "All Students", icon: "users" },
-  { key: "class", label: "Class-wise", icon: "book-open" },
-  { key: "teachers", label: "Teachers", icon: "briefcase" },
+  {
+    key: "common",
+    label: "All Students",
+    sub: "Institute-wide",
+    icon: "people",
+  },
+  {
+    key: "class",
+    label: "Class-wise",
+    sub: "Specific grade",
+    icon: "school",
+  },
+  {
+    key: "teachers",
+    label: "Teachers",
+    sub: "Faculty only",
+    icon: "briefcase",
+  },
 ];
 
 function validWhatsAppLink(value: string) {
-  return /^https:\/\/chat\.whatsapp\.com\/[A-Za-z0-9]+\/?$/i.test(value.trim());
+  return /^https:\/\/chat\.whatsapp\.com\/[A-Za-z0-9_-]+\/?$/i.test(
+    value.trim(),
+  );
 }
 
 export default function OwnerWhatsAppGroupsScreen() {
   const insets = useSafeAreaInsets();
+
   const [instituteId, setInstituteId] = useState("");
   const [classes, setClasses] = useState<ClassRow[]>([]);
   const [groups, setGroups] = useState<GroupRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
+
   const [groupName, setGroupName] = useState("");
   const [groupType, setGroupType] = useState<GroupType>("common");
   const [classId, setClassId] = useState("");
   const [inviteLink, setInviteLink] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (showLoader = true) => {
+    if (showLoader) setLoading(true);
     try {
       const {
         data: { user },
@@ -86,13 +119,16 @@ export default function OwnerWhatsAppGroupsScreen() {
         .eq("user_id", user.id)
         .eq("role", "owner")
         .limit(2);
+
       if (membershipError) throw membershipError;
-      if (!membership?.length)
+      if (!membership?.length) {
         throw new Error("No owner institute is linked to this account.");
-      if (membership.length > 1)
+      }
+      if (membership.length > 1) {
         throw new Error(
           "This account is linked to multiple institutes. Institute selection is required.",
         );
+      }
 
       const id = membership[0].institute_id as string;
       setInstituteId(id);
@@ -112,8 +148,10 @@ export default function OwnerWhatsAppGroupsScreen() {
           .eq("institute_id", id)
           .order("created_at", { ascending: false }),
       ]);
+
       if (classResult.error) throw classResult.error;
       if (groupResult.error) throw groupResult.error;
+
       setClasses((classResult.data ?? []) as ClassRow[]);
       setGroups((groupResult.data ?? []) as unknown as GroupRow[]);
     } catch (e) {
@@ -123,6 +161,7 @@ export default function OwnerWhatsAppGroupsScreen() {
       );
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
@@ -141,6 +180,7 @@ export default function OwnerWhatsAppGroupsScreen() {
   const saveGroup = async () => {
     const name = groupName.trim();
     const link = inviteLink.trim();
+
     if (name.length < 2) {
       Alert.alert(
         "Group name required",
@@ -156,10 +196,7 @@ export default function OwnerWhatsAppGroupsScreen() {
       return;
     }
     if (groupType === "class" && !classId) {
-      Alert.alert(
-        "Select a class",
-        "Choose the class for this WhatsApp group.",
-      );
+      Alert.alert("Select a class", "Choose the class for this WhatsApp group.");
       return;
     }
     if (!instituteId) return;
@@ -184,7 +221,7 @@ export default function OwnerWhatsAppGroupsScreen() {
 
       if (result.error) throw result.error;
       resetForm();
-      await load();
+      await load(false);
       Alert.alert("Saved", "WhatsApp group has been saved.");
     } catch (e) {
       const message = e instanceof Error ? e.message : "Please try again.";
@@ -218,8 +255,9 @@ export default function OwnerWhatsAppGroupsScreen() {
       .update({ is_active: !group.is_active })
       .eq("id", group.id)
       .eq("institute_id", instituteId);
+
     if (error) Alert.alert("Update failed", error.message);
-    else await load();
+    else await load(false);
   };
 
   const deleteGroup = (group: GroupRow) => {
@@ -237,34 +275,63 @@ export default function OwnerWhatsAppGroupsScreen() {
           if (error) Alert.alert("Delete failed", error.message);
           else {
             if (editingId === group.id) resetForm();
-            await load();
+            await load(false);
           }
         },
       },
     ]);
   };
 
+  const openInviteLink = async (url: string) => {
+    try {
+      await Linking.openURL(url);
+    } catch {
+      Alert.alert("Cannot open link", "Check that WhatsApp is installed.");
+    }
+  };
+
+  const shareInviteLink = async (group: GroupRow) => {
+    try {
+      await Share.share({
+        message: `Join ${group.group_name} on WhatsApp:\n${group.invite_link}`,
+      });
+    } catch {
+      // User dismissed share sheet
+    }
+  };
+
+  const linkIsValid = validWhatsAppLink(inviteLink);
+
   return (
     <View style={styles.screen}>
       <StatusBar barStyle="light-content" backgroundColor={PURPLE_DARK} />
+
+      {/* Header */}
       <LinearGradient
-        colors={["#611CD0", "#44109D", "#4C02F7"]}
+        colors={[PURPLE, PURPLE_DARK, PURPLE_BRIGHT]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={[styles.header, { paddingTop: Math.max(insets.top, 12) + 12 }]}
       >
-        <Pressable onPress={() => router.back()} style={styles.backButton}>
-          <Feather name="arrow-left" size={21} color={WHITE} />
-        </Pressable>
+        <TouchableOpacity
+          onPress={() => router.back()}
+          style={styles.backButton}
+          activeOpacity={0.8}
+          accessibilityLabel="Go back"
+        >
+          <Feather name="arrow-left" size={20} color={WHITE} />
+        </TouchableOpacity>
+
         <View style={{ flex: 1 }}>
-          <Text style={styles.headerEyebrow}>INSTITUTE MANAGEMENT</Text>
+          <Text style={styles.headerEyebrow}>INSTITUTE COMMUNICATION</Text>
           <Text style={styles.headerTitle}>WhatsApp Groups</Text>
           <Text style={styles.headerSubtitle}>
-            Manage student and teacher group links
+            Manage student, class-wise & teacher invite links
           </Text>
         </View>
+
         <View style={styles.headerIcon}>
-          <Feather name="message-circle" size={23} color={WHITE} />
+          <Ionicons name="logo-whatsapp" size={23} color={WHITE} />
         </View>
       </LinearGradient>
 
@@ -279,14 +346,35 @@ export default function OwnerWhatsAppGroupsScreen() {
           ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => {
+                setRefreshing(true);
+                void load(false);
+              }}
+              tintColor={PURPLE}
+            />
+          }
         >
-          <View style={styles.formCard}>
+          {/* Add / Edit Group Form Card */}
+          <View
+            style={[
+              styles.formCard,
+              editingId && { borderColor: PURPLE, borderWidth: 1.5 },
+            ]}
+          >
             <View style={styles.cardHeading}>
-              <View style={styles.headingIcon}>
-                <Feather
-                  name={editingId ? "edit-3" : "plus"}
-                  size={18}
-                  color={PURPLE}
+              <View
+                style={[
+                  styles.headingIcon,
+                  editingId && { backgroundColor: PURPLE },
+                ]}
+              >
+                <Ionicons
+                  name={editingId ? "create" : "add-circle"}
+                  size={20}
+                  color={editingId ? WHITE : PURPLE}
                 />
               </View>
               <View style={{ flex: 1 }}>
@@ -294,40 +382,70 @@ export default function OwnerWhatsAppGroupsScreen() {
                   {editingId ? "Edit WhatsApp Group" : "Add WhatsApp Group"}
                 </Text>
                 <Text style={styles.cardSubtitle}>
-                  Save an invitation link for your institute
+                  {editingId
+                    ? "Update group details or invitation link"
+                    : "Save an invitation link for your institute"}
                 </Text>
               </View>
+              {editingId ? (
+                <TouchableOpacity
+                  onPress={resetForm}
+                  style={styles.cancelPill}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons name="close" size={14} color={RED} />
+                  <Text style={styles.cancelPillText}>Cancel</Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
 
-            <Text style={styles.label}>Group type</Text>
+            <Text style={styles.label}>Target audience</Text>
             <View style={styles.typeRow}>
-              {TYPES.map((type) => (
-                <Pressable
-                  key={type.key}
-                  onPress={() => {
-                    setGroupType(type.key);
-                    if (type.key !== "class") setClassId("");
-                  }}
-                  style={[
-                    styles.typeOption,
-                    groupType === type.key && styles.typeOptionActive,
-                  ]}
-                >
-                  <Feather
-                    name={type.icon}
-                    size={17}
-                    color={groupType === type.key ? WHITE : PURPLE}
-                  />
-                  <Text
+              {TYPES.map((type) => {
+                const selected = groupType === type.key;
+                return (
+                  <Pressable
+                    key={type.key}
+                    onPress={() => {
+                      setGroupType(type.key);
+                      if (type.key !== "class") setClassId("");
+                    }}
                     style={[
-                      styles.typeText,
-                      groupType === type.key && styles.typeTextActive,
+                      styles.typeOption,
+                      selected && styles.typeOptionActive,
                     ]}
                   >
-                    {type.label}
-                  </Text>
-                </Pressable>
-              ))}
+                    <View
+                      style={[
+                        styles.typeIconWrap,
+                        selected && styles.typeIconWrapActive,
+                      ]}
+                    >
+                      <Ionicons
+                        name={type.icon}
+                        size={17}
+                        color={selected ? WHITE : PURPLE}
+                      />
+                    </View>
+                    <Text
+                      style={[
+                        styles.typeText,
+                        selected && styles.typeTextActive,
+                      ]}
+                    >
+                      {type.label}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.typeSubText,
+                        selected && styles.typeSubTextActive,
+                      ]}
+                    >
+                      {type.sub}
+                    </Text>
+                  </Pressable>
+                );
+              })}
             </View>
 
             {groupType === "class" ? (
@@ -335,90 +453,171 @@ export default function OwnerWhatsAppGroupsScreen() {
                 <Text style={styles.label}>Select class</Text>
                 {classes.length ? (
                   <View style={styles.classWrap}>
-                    {classes.map((item) => (
-                      <Pressable
-                        key={item.id}
-                        onPress={() => setClassId(item.id)}
-                        style={[
-                          styles.classChip,
-                          classId === item.id && styles.classChipActive,
-                        ]}
-                      >
-                        <Text
+                    {classes.map((item) => {
+                      const activeClass = classId === item.id;
+                      return (
+                        <Pressable
+                          key={item.id}
+                          onPress={() => setClassId(item.id)}
                           style={[
-                            styles.classChipText,
-                            classId === item.id && styles.classChipTextActive,
+                            styles.classChip,
+                            activeClass && styles.classChipActive,
                           ]}
                         >
-                          {item.name}
-                        </Text>
-                      </Pressable>
-                    ))}
+                          <Ionicons
+                            name="school-outline"
+                            size={13}
+                            color={activeClass ? WHITE : PURPLE}
+                          />
+                          <Text
+                            style={[
+                              styles.classChipText,
+                              activeClass && styles.classChipTextActive,
+                            ]}
+                          >
+                            {item.name}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
                   </View>
                 ) : (
-                  <Text style={styles.helper}>
-                    No active classes found. Add a class first.
-                  </Text>
+                  <View style={styles.warningBox}>
+                    <Ionicons
+                      name="alert-circle-outline"
+                      size={16}
+                      color={RED}
+                    />
+                    <Text style={styles.warningText}>
+                      No active classes found. Add a class first.
+                    </Text>
+                  </View>
                 )}
               </>
             ) : null}
 
             <Text style={styles.label}>Group name</Text>
-            <TextInput
-              value={groupName}
-              onChangeText={setGroupName}
-              placeholder="e.g. GyanDeep Academy Students"
-              placeholderTextColor="#A0A7B8"
-              style={styles.input}
-              maxLength={100}
-            />
+            <View style={styles.inputWrap}>
+              <Ionicons name="people-outline" size={17} color={MUTED} />
+              <TextInput
+                value={groupName}
+                onChangeText={setGroupName}
+                placeholder="e.g. GyanDeep Academy Class 10"
+                placeholderTextColor="#9CA3AF"
+                style={styles.input}
+                maxLength={100}
+              />
+              {groupName.length > 0 ? (
+                <TouchableOpacity onPress={() => setGroupName("")}>
+                  <Ionicons name="close-circle" size={17} color={MUTED} />
+                </TouchableOpacity>
+              ) : null}
+            </View>
 
             <Text style={styles.label}>WhatsApp invitation link</Text>
-            <TextInput
-              value={inviteLink}
-              onChangeText={setInviteLink}
-              placeholder="https://chat.whatsapp.com/..."
-              placeholderTextColor="#A0A7B8"
-              style={styles.input}
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-            />
-            <Text style={styles.helper}>
-              Paste the group invite link copied from WhatsApp.
-            </Text>
+            <View
+              style={[
+                styles.inputWrap,
+                inviteLink.length > 0 &&
+                  (linkIsValid
+                    ? { borderColor: GREEN }
+                    : { borderColor: RED }),
+              ]}
+            >
+              <Ionicons
+                name="link-outline"
+                size={18}
+                color={
+                  inviteLink.length === 0
+                    ? MUTED
+                    : linkIsValid
+                      ? GREEN
+                      : RED
+                }
+              />
+              <TextInput
+                value={inviteLink}
+                onChangeText={setInviteLink}
+                placeholder="https://chat.whatsapp.com/..."
+                placeholderTextColor="#9CA3AF"
+                style={styles.input}
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="url"
+              />
+              {inviteLink.length > 0 ? (
+                <TouchableOpacity onPress={() => setInviteLink("")}>
+                  <Ionicons name="close-circle" size={17} color={MUTED} />
+                </TouchableOpacity>
+              ) : null}
+            </View>
 
-            <Pressable
+            <View style={styles.helperRow}>
+              <Ionicons
+                name={
+                  inviteLink.length === 0
+                    ? "information-circle-outline"
+                    : linkIsValid
+                      ? "checkmark-circle"
+                      : "alert-circle"
+                }
+                size={14}
+                color={
+                  inviteLink.length === 0
+                    ? MUTED
+                    : linkIsValid
+                      ? GREEN
+                      : RED
+                }
+              />
+              <Text
+                style={[
+                  styles.helper,
+                  inviteLink.length > 0 && {
+                    color: linkIsValid ? GREEN : RED,
+                    fontWeight: "700",
+                  },
+                ]}
+              >
+                {inviteLink.length === 0
+                  ? "Paste the group invite link copied from WhatsApp."
+                  : linkIsValid
+                    ? "Valid WhatsApp invitation link"
+                    : "Must begin with https://chat.whatsapp.com/"}
+              </Text>
+            </View>
+
+            <TouchableOpacity
               onPress={() => void saveGroup()}
               disabled={saving || (groupType === "class" && !classes.length)}
-              style={({ pressed }) => [
+              activeOpacity={0.85}
+              style={[
                 styles.saveButton,
                 (saving || (groupType === "class" && !classes.length)) && {
                   opacity: 0.6,
                 },
-                pressed && { opacity: 0.85 },
               ]}
             >
               {saving ? (
                 <ActivityIndicator color={WHITE} />
               ) : (
-                <Feather name="save" size={17} color={WHITE} />
+                <Ionicons
+                  name={editingId ? "checkmark-circle" : "save-outline"}
+                  size={18}
+                  color={WHITE}
+                />
               )}
               <Text style={styles.saveButtonText}>
                 {saving
                   ? "Saving..."
                   : editingId
-                    ? "Update Group"
+                    ? "Update WhatsApp Group"
                     : "Save WhatsApp Group"}
               </Text>
-            </Pressable>
-            {editingId ? (
-              <Pressable onPress={resetForm} style={styles.cancelEdit}>
-                <Text style={styles.cancelEditText}>Cancel editing</Text>
-              </Pressable>
-            ) : null}
+            </TouchableOpacity>
           </View>
 
+          {/* Saved Groups Section Header */}
           <View style={styles.listHeading}>
             <View>
               <Text style={styles.listTitle}>Saved groups</Text>
@@ -426,11 +625,16 @@ export default function OwnerWhatsAppGroupsScreen() {
                 {groups.length} group{groups.length === 1 ? "" : "s"} configured
               </Text>
             </View>
-            <Pressable onPress={() => void load()} style={styles.refreshButton}>
-              <Feather name="refresh-cw" size={16} color={PURPLE} />
-            </Pressable>
+            <TouchableOpacity
+              onPress={() => void load()}
+              style={styles.refreshButton}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="refresh" size={17} color={PURPLE} />
+            </TouchableOpacity>
           </View>
 
+          {/* Groups List */}
           {loading ? (
             <ActivityIndicator
               color={PURPLE}
@@ -440,11 +644,12 @@ export default function OwnerWhatsAppGroupsScreen() {
           ) : groups.length === 0 ? (
             <View style={styles.emptyCard}>
               <View style={styles.emptyIcon}>
-                <Feather name="message-circle" size={27} color={PURPLE} />
+                <Ionicons name="logo-whatsapp" size={28} color={GREEN} />
               </View>
               <Text style={styles.emptyTitle}>No WhatsApp groups yet</Text>
               <Text style={styles.emptyText}>
-                Add your common, class-wise or teachers group above.
+                Add your all-students, class-wise, or teachers group above so
+                staff and students can join easily.
               </Text>
             </View>
           ) : (
@@ -457,50 +662,148 @@ export default function OwnerWhatsAppGroupsScreen() {
                     : group.institute_classes?.name ||
                       classes.find((c) => c.id === group.class_id)?.name ||
                       "Class group";
+
+              const categoryIcon: IoniconName =
+                group.group_type === "common"
+                  ? "people"
+                  : group.group_type === "teachers"
+                    ? "briefcase"
+                    : "school";
+
+              const isBeingEdited = editingId === group.id;
+
               return (
-                <View key={group.id} style={styles.groupCard}>
-                  <View style={styles.groupIcon}>
-                    <Feather name="message-circle" size={20} color="#16845D" />
+                <View
+                  key={group.id}
+                  style={[
+                    styles.groupCard,
+                    isBeingEdited && {
+                      borderColor: PURPLE,
+                      borderWidth: 1.5,
+                    },
+                  ]}
+                >
+                  {/* Top Info Row */}
+                  <View style={styles.groupTopRow}>
+                    <View style={styles.groupIcon}>
+                      <Ionicons name="logo-whatsapp" size={22} color={GREEN} />
+                    </View>
+
+                    <View style={styles.groupInfo}>
+                      <Text style={styles.groupName} numberOfLines={1}>
+                        {group.group_name}
+                      </Text>
+
+                      <View style={styles.groupBadgesRow}>
+                        <View style={styles.categoryPill}>
+                          <Ionicons
+                            name={categoryIcon}
+                            size={11}
+                            color={PURPLE}
+                          />
+                          <Text style={styles.categoryText}>{category}</Text>
+                        </View>
+
+                        <View
+                          style={[
+                            styles.statusPill,
+                            group.is_active
+                              ? styles.statusPillActive
+                              : styles.statusPillInactive,
+                          ]}
+                        >
+                          <View
+                            style={[
+                              styles.statusDot,
+                              {
+                                backgroundColor: group.is_active ? GREEN : RED,
+                              },
+                            ]}
+                          />
+                          <Text
+                            style={[
+                              styles.statusText,
+                              { color: group.is_active ? GREEN : RED },
+                            ]}
+                          >
+                            {group.is_active ? "Visible" : "Hidden"}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
                   </View>
-                  <View style={styles.groupInfo}>
-                    <Text style={styles.groupName}>{group.group_name}</Text>
-                    <Text style={styles.groupCategory}>{category}</Text>
-                    <Text
-                      style={[
-                        styles.status,
-                        group.is_active
-                          ? styles.statusActive
-                          : styles.statusInactive,
-                      ]}
-                    >
-                      {group.is_active
-                        ? "Visible to teachers"
-                        : "Hidden from teachers"}
+
+                  {/* Invite Link Strip */}
+                  <View style={styles.linkPreviewBar}>
+                    <Ionicons name="link-outline" size={14} color={MUTED} />
+                    <Text style={styles.linkPreviewText} numberOfLines={1}>
+                      {group.invite_link}
                     </Text>
                   </View>
-                  <View style={styles.groupActions}>
-                    <Pressable
+
+                  {/* Action Buttons Strip */}
+                  <View style={styles.groupActionsBar}>
+                    <TouchableOpacity
+                      onPress={() => void openInviteLink(group.invite_link)}
+                      style={[styles.cardBtn, styles.openBtn]}
+                      activeOpacity={0.8}
+                    >
+                      <Ionicons name="open-outline" size={14} color={GREEN} />
+                      <Text style={styles.openBtnText}>Open</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      onPress={() => void shareInviteLink(group)}
+                      style={[styles.cardBtn, styles.neutralBtn]}
+                      activeOpacity={0.8}
+                    >
+                      <Ionicons
+                        name="share-social-outline"
+                        size={14}
+                        color={NAVY}
+                      />
+                      <Text style={styles.neutralBtnText}>Share</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
                       onPress={() => editGroup(group)}
-                      style={styles.actionButton}
+                      style={styles.iconActionBtn}
+                      activeOpacity={0.8}
+                      accessibilityLabel={`Edit ${group.group_name}`}
                     >
-                      <Feather name="edit-2" size={16} color={PURPLE} />
-                    </Pressable>
-                    <Pressable
-                      onPress={() => void toggleActive(group)}
-                      style={styles.actionButton}
-                    >
-                      <Feather
-                        name={group.is_active ? "eye-off" : "eye"}
-                        size={16}
+                      <Ionicons
+                        name="create-outline"
+                        size={17}
                         color={PURPLE}
                       />
-                    </Pressable>
-                    <Pressable
-                      onPress={() => deleteGroup(group)}
-                      style={styles.actionButton}
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      onPress={() => void toggleActive(group)}
+                      style={styles.iconActionBtn}
+                      activeOpacity={0.8}
+                      accessibilityLabel={`Toggle visibility for ${group.group_name}`}
                     >
-                      <Feather name="trash-2" size={16} color="#D14343" />
-                    </Pressable>
+                      <Ionicons
+                        name={
+                          group.is_active ? "eye-off-outline" : "eye-outline"
+                        }
+                        size={17}
+                        color={PURPLE}
+                      />
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      onPress={() => deleteGroup(group)}
+                      style={[
+                        styles.iconActionBtn,
+                        { backgroundColor: RED_SOFT, borderColor: "#FAD2D7" },
+                      ]}
+                      activeOpacity={0.8}
+                      accessibilityLabel={`Delete ${group.group_name}`}
+                    >
+                      <Ionicons name="trash-outline" size={16} color={RED} />
+                    </TouchableOpacity>
                   </View>
                 </View>
               );
@@ -514,9 +817,10 @@ export default function OwnerWhatsAppGroupsScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: BG },
+
   header: {
     paddingHorizontal: 18,
-    paddingBottom: 23,
+    paddingBottom: 22,
     borderBottomLeftRadius: 27,
     borderBottomRightRadius: 27,
     flexDirection: "row",
@@ -527,18 +831,20 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 13,
-    backgroundColor: "rgba(255,255,255,0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.28)",
+    backgroundColor: "rgba(255,255,255,0.14)",
     alignItems: "center",
     justifyContent: "center",
   },
   headerEyebrow: {
-    color: "#D9CCFF",
+    color: "#E3D6FF",
     fontSize: 9,
     fontWeight: "900",
-    letterSpacing: 1.3,
+    letterSpacing: 1.4,
   },
-  headerTitle: { color: WHITE, fontSize: 22, fontWeight: "900", marginTop: 4 },
-  headerSubtitle: { color: "#E5DAFF", fontSize: 11, marginTop: 4 },
+  headerTitle: { color: WHITE, fontSize: 22, fontWeight: "900", marginTop: 3 },
+  headerSubtitle: { color: "#ECE4FF", fontSize: 11.5, marginTop: 2 },
   headerIcon: {
     width: 43,
     height: 43,
@@ -547,102 +853,184 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+
   content: { padding: 16, gap: 15 },
+
   formCard: {
     backgroundColor: WHITE,
     borderRadius: 22,
     borderWidth: 1,
     borderColor: BORDER,
     padding: 16,
+    shadowColor: PURPLE_DARK,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    elevation: 2,
   },
   cardHeading: {
     flexDirection: "row",
     alignItems: "center",
     gap: 11,
-    marginBottom: 18,
+    marginBottom: 14,
   },
   headingIcon: {
     width: 40,
     height: 40,
     borderRadius: 13,
-    backgroundColor: "#EEE7FF",
+    backgroundColor: LAVENDER,
     alignItems: "center",
     justifyContent: "center",
   },
-  cardTitle: { color: TEXT, fontSize: 16, fontWeight: "900" },
-  cardSubtitle: { color: MUTED, fontSize: 11, marginTop: 3 },
+  cardTitle: { color: NAVY, fontSize: 16, fontWeight: "900" },
+  cardSubtitle: { color: MUTED, fontSize: 11.5, marginTop: 2 },
+
+  cancelPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: RED_SOFT,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+  },
+  cancelPillText: {
+    color: RED,
+    fontSize: 11,
+    fontWeight: "800",
+  },
+
   label: {
-    color: TEXT,
+    color: NAVY,
     fontSize: 12,
     fontWeight: "800",
-    marginBottom: 8,
+    marginBottom: 7,
     marginTop: 12,
   },
-  typeRow: { flexDirection: "row", gap: 7 },
+  typeRow: { flexDirection: "row", gap: 8 },
   typeOption: {
     flex: 1,
-    minHeight: 65,
-    borderRadius: 13,
+    borderRadius: 15,
     borderWidth: 1,
     borderColor: BORDER,
     backgroundColor: "#FAF9FF",
     alignItems: "center",
     justifyContent: "center",
-    gap: 6,
-    paddingHorizontal: 3,
+    paddingVertical: 11,
+    paddingHorizontal: 4,
   },
   typeOptionActive: { backgroundColor: PURPLE, borderColor: PURPLE },
+  typeIconWrap: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: LAVENDER,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 6,
+  },
+  typeIconWrapActive: {
+    backgroundColor: "rgba(255,255,255,0.2)",
+  },
   typeText: {
-    color: TEXT,
-    fontSize: 9,
-    fontWeight: "800",
+    color: NAVY,
+    fontSize: 11,
+    fontWeight: "900",
     textAlign: "center",
   },
   typeTextActive: { color: WHITE },
+  typeSubText: {
+    color: MUTED,
+    fontSize: 9.5,
+    fontWeight: "600",
+    marginTop: 2,
+  },
+  typeSubTextActive: {
+    color: "#E8DEFF",
+  },
+
   classWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   classChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 9,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
     borderRadius: 12,
     backgroundColor: "#F7F3FF",
     borderWidth: 1,
     borderColor: BORDER,
   },
   classChipActive: { backgroundColor: PURPLE, borderColor: PURPLE },
-  classChipText: { color: TEXT, fontSize: 12, fontWeight: "800" },
+  classChipText: { color: NAVY, fontSize: 12, fontWeight: "800" },
   classChipTextActive: { color: WHITE },
-  input: {
+
+  warningBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    backgroundColor: RED_SOFT,
+    padding: 11,
+    borderRadius: 12,
+  },
+  warningText: {
+    color: RED,
+    fontSize: 11.5,
+    fontWeight: "700",
+  },
+
+  inputWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
     minHeight: 48,
     borderWidth: 1,
     borderColor: BORDER,
-    borderRadius: 13,
+    borderRadius: 14,
     paddingHorizontal: 13,
-    color: TEXT,
-    fontSize: 13,
     backgroundColor: "#FCFBFF",
   },
-  helper: { color: MUTED, fontSize: 10, lineHeight: 15, marginTop: 6 },
+  input: {
+    flex: 1,
+    color: NAVY,
+    fontSize: 13.5,
+    paddingVertical: 10,
+  },
+
+  helperRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    marginTop: 7,
+  },
+  helper: { color: MUTED, fontSize: 11, lineHeight: 15 },
+
   saveButton: {
-    minHeight: 49,
+    minHeight: 48,
     backgroundColor: PURPLE,
     borderRadius: 14,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 9,
-    marginTop: 19,
+    gap: 8,
+    marginTop: 18,
+    shadowColor: PURPLE_DARK,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 8,
+    elevation: 3,
   },
-  saveButtonText: { color: WHITE, fontSize: 13, fontWeight: "900" },
-  cancelEdit: { alignItems: "center", paddingTop: 12 },
-  cancelEditText: { color: MUTED, fontSize: 12, fontWeight: "700" },
+  saveButtonText: { color: WHITE, fontSize: 13.5, fontWeight: "900" },
+
   listHeading: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 2,
+    marginTop: 2,
   },
-  listTitle: { color: TEXT, fontSize: 18, fontWeight: "900" },
-  listSubtitle: { color: MUTED, fontSize: 11, marginTop: 3 },
+  listTitle: { color: NAVY, fontSize: 18, fontWeight: "900" },
+  listSubtitle: { color: MUTED, fontSize: 11.5, marginTop: 2 },
   refreshButton: {
     width: 38,
     height: 38,
@@ -653,58 +1041,165 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: BORDER,
   },
+
   emptyCard: {
     backgroundColor: WHITE,
-    borderRadius: 20,
-    padding: 25,
+    borderRadius: 22,
+    padding: 26,
     alignItems: "center",
     borderWidth: 1,
     borderColor: BORDER,
   },
   emptyIcon: {
-    width: 58,
-    height: 58,
-    borderRadius: 19,
-    backgroundColor: "#EEE7FF",
+    width: 60,
+    height: 60,
+    borderRadius: 20,
+    backgroundColor: GREEN_SOFT,
     alignItems: "center",
     justifyContent: "center",
   },
-  emptyTitle: { color: TEXT, fontSize: 14, fontWeight: "900", marginTop: 13 },
+  emptyTitle: { color: NAVY, fontSize: 15, fontWeight: "900", marginTop: 13 },
   emptyText: {
     color: MUTED,
-    fontSize: 11,
+    fontSize: 12,
     textAlign: "center",
-    marginTop: 5,
-    lineHeight: 17,
+    marginTop: 6,
+    lineHeight: 18,
   },
+
+  // Enhanced Group Card
   groupCard: {
     backgroundColor: WHITE,
-    borderRadius: 18,
+    borderRadius: 20,
     borderWidth: 1,
     borderColor: BORDER,
-    padding: 13,
+    padding: 14,
+    shadowColor: PURPLE_DARK,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    elevation: 1,
+  },
+  groupTopRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: 12,
   },
   groupIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 13,
-    backgroundColor: "#E5F7EF",
+    width: 46,
+    height: 46,
+    borderRadius: 15,
+    backgroundColor: GREEN_SOFT,
+    borderWidth: 1,
+    borderColor: "#C8ECDA",
     alignItems: "center",
     justifyContent: "center",
   },
   groupInfo: { flex: 1, minWidth: 0 },
-  groupName: { color: TEXT, fontSize: 13, fontWeight: "900" },
-  groupCategory: { color: MUTED, fontSize: 10, marginTop: 3 },
-  status: { fontSize: 9, fontWeight: "800", marginTop: 5 },
-  statusActive: { color: "#16845D" },
-  statusInactive: { color: "#D14343" },
-  groupActions: { flexDirection: "row", gap: 3 },
-  actionButton: {
-    width: 30,
-    height: 34,
+  groupName: { color: NAVY, fontSize: 15, fontWeight: "900" },
+  groupBadgesRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: 5,
+  },
+  categoryPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: LAVENDER,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 3.5,
+  },
+  categoryText: {
+    color: PURPLE,
+    fontSize: 10.5,
+    fontWeight: "800",
+  },
+  statusPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 3.5,
+  },
+  statusPillActive: {
+    backgroundColor: GREEN_SOFT,
+  },
+  statusPillInactive: {
+    backgroundColor: RED_SOFT,
+  },
+  statusDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 3,
+  },
+  statusText: {
+    fontSize: 10.5,
+    fontWeight: "800",
+  },
+
+  linkPreviewBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    backgroundColor: BG,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    marginTop: 11,
+  },
+  linkPreviewText: {
+    flex: 1,
+    color: MUTED,
+    fontSize: 11.5,
+    fontWeight: "600",
+  },
+
+  groupActionsBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 12,
+  },
+  cardBtn: {
+    flex: 1,
+    minHeight: 38,
+    borderRadius: 11,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    borderWidth: 1,
+  },
+  openBtn: {
+    backgroundColor: GREEN_SOFT,
+    borderColor: "#C8ECDA",
+  },
+  openBtnText: {
+    color: GREEN,
+    fontSize: 12,
+    fontWeight: "900",
+  },
+  neutralBtn: {
+    backgroundColor: "#F5F3FF",
+    borderColor: "#E1D9FF",
+  },
+  neutralBtnText: {
+    color: NAVY,
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  iconActionBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    backgroundColor: "#F5F3FF",
+    borderWidth: 1,
+    borderColor: "#E1D9FF",
     alignItems: "center",
     justifyContent: "center",
   },

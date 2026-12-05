@@ -10,24 +10,28 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  TouchableOpacity,
   View,
 } from "react-native";
-import { Feather } from "@expo/vector-icons";
+import { Feather, Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { router, useFocusEffect } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { supabase } from "../lib/supabase";
 import AppAlert, { AppAlertType } from "../components/AppAlert";
 import FloatingTabBar from "../components/FloatingTabBar";
 
-const NAVY = "#351078";
+const NAVY = "#241344";
 const PURPLE = "#611CD0";
 const PURPLE_DARK = "#44109D";
 const PURPLE_BRIGHT = "#4C02F7";
-const BG = "#F5F2FF";
-const MUTED = "#7B8498";
-const BORDER = "#E9E2F7";
+const LAVENDER = "#EDE7FF";
+const BG = "#F3F3FF";
+const MUTED = "#6B7280";
+const BORDER = "#E8E3F5";
 const WHITE = "#FFFFFF";
-const GREEN = "#16804A";
+const GREEN = "#16845D";
+const GREEN_SOFT = "#E7F8F0";
 const WHATSAPP = "#168A52";
 
 type Staff = {
@@ -44,16 +48,30 @@ type Staff = {
   photo_url?: string | null;
 };
 
+type SalaryFilter = "all" | "monthly" | "daily" | "batch";
+
 const money = (n: number) => `₹${Number(n || 0).toLocaleString("en-IN")}`;
 
 const titleCase = (s: string) =>
   s ? s.charAt(0).toUpperCase() + s.slice(1) : "";
 
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "T";
+  return parts
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
+}
+
 export default function TeacherScreen() {
+  const insets = useSafeAreaInsets();
+
   const [rows, setRows] = useState<Staff[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState("");
+  const [salaryFilter, setSalaryFilter] = useState<SalaryFilter>("all");
 
   const [appAlert, setAppAlert] = useState<{
     visible: boolean;
@@ -155,78 +173,175 @@ export default function TeacherScreen() {
   const filtered = useMemo(() => {
     const search = query.trim().toLowerCase();
 
-    if (!search) return rows;
+    return rows.filter((person) => {
+      const matchesType =
+        salaryFilter === "all" || person.salary_type === salaryFilter;
+      if (!matchesType) return false;
 
-    return rows.filter(
-      (person) =>
+      if (!search) return true;
+      return (
         person.full_name.toLowerCase().includes(search) ||
-        (person.phone ?? "").toLowerCase().includes(search),
-    );
-  }, [rows, query]);
+        (person.phone ?? "").toLowerCase().includes(search) ||
+        (person.staff_type ?? "").toLowerCase().includes(search)
+      );
+    });
+  }, [rows, query, salaryFilter]);
+
+  const monthlyPayrollEstimate = useMemo(
+    () =>
+      rows
+        .filter((r) => r.salary_type === "monthly")
+        .reduce((sum, r) => sum + Number(r.salary_amount || 0), 0),
+    [rows],
+  );
+
+  const filterTabs = useMemo(
+    () =>
+      [
+        { key: "all", label: "All", count: rows.length },
+        {
+          key: "monthly",
+          label: "Monthly",
+          count: rows.filter((r) => r.salary_type === "monthly").length,
+        },
+        {
+          key: "daily",
+          label: "Daily",
+          count: rows.filter((r) => r.salary_type === "daily").length,
+        },
+        {
+          key: "batch",
+          label: "Per Batch",
+          count: rows.filter((r) => r.salary_type === "batch").length,
+        },
+      ] as const,
+    [rows],
+  );
 
   return (
     <View style={styles.screen}>
-      <StatusBar barStyle="light-content" backgroundColor={PURPLE} />
+      <StatusBar barStyle="light-content" backgroundColor={PURPLE_DARK} />
 
       <LinearGradient
         colors={[PURPLE, PURPLE_DARK, PURPLE_BRIGHT]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
-        style={styles.top}
+        style={[styles.top, { paddingTop: Math.max(insets.top, 12) + 10 }]}
       >
         <View style={styles.heading}>
           <View style={styles.headingCopy}>
-            
+            <Text style={styles.eyebrow}>FACULTY & STAFF</Text>
             <Text style={styles.title}>Teachers</Text>
+            <Text style={styles.subtitle}>
+              Manage faculty profiles, attendance & payroll
+            </Text>
           </View>
+
+          <TouchableOpacity
+            activeOpacity={0.82}
+            style={styles.attendance}
+            onPress={() => router.push("/staff-attendance" as never)}
+          >
+            <Ionicons name="checkmark-done-circle" size={17} color={WHITE} />
+            <Text style={styles.attendanceText}>Attendance</Text>
+          </TouchableOpacity>
         </View>
 
         <View style={styles.headerStats}>
-          <View style={styles.statIcon}>
-            <Feather name="user-check" size={17} color={WHITE} />
+          <View style={styles.statBlock}>
+            <View style={styles.statIcon}>
+              <Ionicons name="people" size={17} color={WHITE} />
+            </View>
+            <View>
+              <Text style={styles.statValue}>{rows.length}</Text>
+              <Text style={styles.statLabel}>Active staff</Text>
+            </View>
           </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.statValue}>{rows.length}</Text>
-            <Text style={styles.statLabel}>
-              {rows.length === 1 ? "Active teacher" : "Active teachers"}
-            </Text>
+
+          <View style={styles.statDivider} />
+
+          <View style={styles.statBlock}>
+            <View style={styles.statIcon}>
+              <Ionicons name="wallet-outline" size={17} color="#A7F3D0" />
+            </View>
+            <View>
+              <Text style={styles.statValue}>
+                {money(monthlyPayrollEstimate)}
+              </Text>
+              <Text style={styles.statLabel}>Monthly fixed base</Text>
+            </View>
           </View>
-          <Pressable
-            style={({ pressed }) => [
-              styles.attendance,
-              pressed && styles.pressedButton,
-            ]}
-            onPress={() => router.push("/staff-attendance" as never)}
-          >
-            <Feather name="calendar" size={16} color={WHITE} />
-            <Text style={styles.attendanceText}>Attendance</Text>
-            <Feather name="arrow-up-right" size={15} color={WHITE} />
-          </Pressable>
         </View>
       </LinearGradient>
 
       <View style={styles.body}>
-        <View style={styles.filterRow}>
-          <View style={styles.pill}>
-            <Feather name="users" size={14} color={PURPLE} />
-            <Text style={styles.pillText}>All {rows.length}</Text>
-          </View>
+        {/* Search Input */}
+        <View style={styles.searchBox}>
+          <Ionicons name="search" size={18} color={MUTED} />
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Search by teacher name, role, or phone…"
+            placeholderTextColor="#9CA3AF"
+            style={styles.searchInput}
+          />
+          {query.length > 0 && (
+            <TouchableOpacity
+              onPress={() => setQuery("")}
+              hitSlop={8}
+              accessibilityLabel="Clear search"
+            >
+              <Ionicons name="close-circle" size={18} color={MUTED} />
+            </TouchableOpacity>
+          )}
+        </View>
 
-          <View style={styles.searchBox}>
-            <Feather name="search" size={17} color={MUTED} />
-            <TextInput
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Search teachers"
-              placeholderTextColor="#9DB1BE"
-              style={styles.searchInput}
-            />
-          </View>
+        {/* Fixed-Height Filter Row */}
+        <View style={styles.filterWrap}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterPillsRow}
+          >
+            {filterTabs.map((tab) => {
+              const active = salaryFilter === tab.key;
+              return (
+                <TouchableOpacity
+                  key={tab.key}
+                  activeOpacity={0.8}
+                  onPress={() => setSalaryFilter(tab.key)}
+                  style={[styles.pill, active && styles.pillActive]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.pillText, active && styles.pillTextActive]}
+                  >
+                    {tab.label}
+                  </Text>
+                  <View
+                    style={[
+                      styles.pillCountBadge,
+                      active && styles.pillCountBadgeActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.pillCountText,
+                        active && styles.pillCountTextActive,
+                      ]}
+                    >
+                      {tab.count}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
         </View>
 
         {loading ? (
           <View style={styles.center}>
-            <ActivityIndicator size="large" color={NAVY} />
+            <ActivityIndicator size="large" color={PURPLE} />
             <Text style={styles.emptyText}>Loading teachers…</Text>
           </View>
         ) : filtered.length === 0 ? (
@@ -239,27 +354,32 @@ export default function TeacherScreen() {
                   setRefreshing(true);
                   void load();
                 }}
+                tintColor={PURPLE}
               />
             }
           >
             <View style={styles.emptyIcon}>
-              <Feather name="users" size={32} color="#8CA2B1" />
+              <Ionicons name="people" size={32} color={PURPLE} />
             </View>
 
             <Text style={styles.emptyTitle}>
-              {query ? "No matching teachers" : "No teachers added yet"}
+              {query || salaryFilter !== "all"
+                ? "No matching teachers"
+                : "No teachers added yet"}
             </Text>
 
             <Text style={styles.emptyText}>
-              {query
-                ? "Try another name or phone number."
-                : "Add your first teacher to manage salary and attendance."}
+              {query || salaryFilter !== "all"
+                ? "Try clearing your search or switching salary filters."
+                : "Add your first teacher to manage attendance and salary."}
             </Text>
           </ScrollView>
         ) : (
           <ScrollView
             showsVerticalScrollIndicator={false}
-            contentContainerStyle={{ paddingBottom: 205 }}
+            contentContainerStyle={{
+              paddingBottom: Math.max(insets.bottom, 16) + 175,
+            }}
             refreshControl={
               <RefreshControl
                 refreshing={refreshing}
@@ -267,10 +387,18 @@ export default function TeacherScreen() {
                   setRefreshing(true);
                   void load();
                 }}
+                tintColor={PURPLE}
               />
             }
           >
             {filtered.map((item) => {
+              const rateLabel =
+                item.salary_type === "monthly"
+                  ? "month"
+                  : item.salary_type === "daily"
+                    ? "day"
+                    : "batch";
+
               return (
                 <View key={item.id} style={styles.staffCard}>
                   <Pressable
@@ -285,30 +413,60 @@ export default function TeacherScreen() {
                         style={styles.avatar}
                       />
                     ) : (
-                      <View style={styles.avatarFallback}>
-                        <Feather name="user" size={25} color="#6E8798" />
-                      </View>
+                      <LinearGradient
+                        colors={["#F2ECFF", "#DFD3FF"]}
+                        style={styles.avatarFallback}
+                      >
+                        <Text style={styles.avatarInitials}>
+                          {getInitials(item.full_name)}
+                        </Text>
+                      </LinearGradient>
                     )}
 
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.staffName}>{item.full_name}</Text>
-
-                      <Text style={styles.staffMeta}>
-                        {titleCase(item.staff_type)}
-                        {item.phone ? ` · ${item.phone}` : ""}
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={styles.staffName} numberOfLines={1}>
+                        {item.full_name}
                       </Text>
 
-                      <Text style={styles.salary}>
-                        {money(item.salary_amount)} /{" "}
-                        {item.salary_type === "monthly"
-                          ? "month"
-                          : item.salary_type === "daily"
-                            ? "day"
-                            : "batch"}
-                      </Text>
+                      <View style={styles.metaRow}>
+                        <View style={styles.roleBadge}>
+                          <Text style={styles.roleBadgeText}>
+                            {titleCase(item.staff_type || "Teacher")}
+                          </Text>
+                        </View>
+                        {item.phone ? (
+                          <Text style={styles.staffPhone} numberOfLines={1}>
+                            {item.phone}
+                          </Text>
+                        ) : null}
+                      </View>
+
+                      <View style={styles.salaryRow}>
+                        <View style={styles.salaryBadge}>
+                          <Ionicons
+                            name="cash-outline"
+                            size={13}
+                            color={GREEN}
+                          />
+                          <Text style={styles.salary}>
+                            {money(item.salary_amount)} / {rateLabel}
+                          </Text>
+                        </View>
+
+                        {item.weekly_holidays &&
+                        item.weekly_holidays.length > 0 ? (
+                          <View style={styles.holidayBadge}>
+                            <Text style={styles.holidayBadgeText}>
+                              Off: {item.weekly_holidays.slice(0, 2).join(", ")}
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
                     </View>
 
-                    <Feather name="chevron-right" size={20} color={MUTED} />
+                    <View style={styles.chevronCircle}>
+                      <Feather name="chevron-right" size={18} color={PURPLE} />
+                    </View>
                   </Pressable>
 
                   <View style={styles.contactActions}>
@@ -330,8 +488,8 @@ export default function TeacherScreen() {
                         pressed && item.phone ? styles.pressedButton : null,
                       ]}
                     >
-                      <Feather
-                        name="phone"
+                      <Ionicons
+                        name="call"
                         size={16}
                         color={item.phone ? PURPLE : MUTED}
                       />
@@ -366,8 +524,8 @@ export default function TeacherScreen() {
                         pressed && item.phone ? styles.pressedButton : null,
                       ]}
                     >
-                      <Feather
-                        name="message-circle"
+                      <Ionicons
+                        name="logo-whatsapp"
                         size={16}
                         color={item.phone ? WHITE : MUTED}
                       />
@@ -392,6 +550,7 @@ export default function TeacherScreen() {
         accessibilityRole="button"
         style={({ pressed }) => [
           styles.addButton,
+          { bottom: Math.max(insets.bottom, 12) + 86 },
           pressed && styles.pressedButton,
         ]}
         onPress={() => router.push("/add-teacher" as never)}
@@ -402,7 +561,7 @@ export default function TeacherScreen() {
           end={{ x: 1, y: 1 }}
           style={styles.addButtonGradient}
         >
-          <Feather name="plus" size={21} color={WHITE} />
+          <Ionicons name="person-add" size={18} color={WHITE} />
           <Text style={styles.addText}>Add Teacher</Text>
         </LinearGradient>
       </Pressable>
@@ -424,10 +583,10 @@ export default function TeacherScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: BG },
+
   top: {
-    paddingTop: 22,
     paddingBottom: 20,
-    paddingHorizontal: 20,
+    paddingHorizontal: 18,
     borderBottomLeftRadius: 30,
     borderBottomRightRadius: 30,
     overflow: "hidden",
@@ -436,198 +595,339 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 14,
+    gap: 12,
   },
   headingCopy: { flex: 1 },
-  title: { fontSize: 29, fontWeight: "900", color: WHITE, letterSpacing: -0.7 },
-  headerStats: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    marginTop: 20,
-    padding: 11,
-    borderRadius: 18,
-    backgroundColor: "rgba(255,255,255,0.12)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.17)",
+  eyebrow: {
+    color: "#E2D5FF",
+    fontSize: 9,
+    fontWeight: "900",
+    letterSpacing: 1.5,
   },
-  statIcon: {
-    width: 37,
-    height: 37,
-    borderRadius: 13,
-    backgroundColor: "rgba(255,255,255,0.16)",
-    alignItems: "center",
-    justifyContent: "center",
+  title: {
+    fontSize: 26,
+    fontWeight: "900",
+    color: WHITE,
+    letterSpacing: -0.5,
+    marginTop: 2,
   },
-  statValue: { color: WHITE, fontSize: 18, fontWeight: "900" },
-  statLabel: {
-    color: "#E9DFFF",
-    fontSize: 11,
-    fontWeight: "600",
-    marginTop: 1,
+  subtitle: {
+    color: "#ECE4FF",
+    fontSize: 11.5,
+    marginTop: 2,
   },
   attendance: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 7,
-    backgroundColor: "rgba(255,255,255,0.17)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.24)",
-    borderRadius: 13,
-    paddingHorizontal: 11,
-    paddingVertical: 11,
-  },
-  attendanceText: { color: WHITE, fontSize: 11, fontWeight: "800" },
-  body: { flex: 1, paddingHorizontal: 16, paddingTop: 18 },
-  filterRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    marginBottom: 15,
-  },
-  pill: {
-    flexDirection: "row",
-    alignItems: "center",
     gap: 6,
-    backgroundColor: "#EEE7FF",
-    borderRadius: 14,
-    paddingHorizontal: 13,
-    paddingVertical: 12,
+    backgroundColor: "rgba(255,255,255,0.18)",
     borderWidth: 1,
-    borderColor: "#DDD0FF",
+    borderColor: "rgba(255,255,255,0.28)",
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
   },
-  pillText: { color: NAVY, fontSize: 13, fontWeight: "800" },
-  searchBox: {
+  attendanceText: { color: WHITE, fontSize: 12, fontWeight: "800" },
+
+  headerStats: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: 18,
+    padding: 13,
+    borderRadius: 19,
+    backgroundColor: "rgba(255,255,255,0.13)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.2)",
+  },
+  statBlock: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
+    gap: 10,
+  },
+  statDivider: {
+    width: 1,
+    height: 30,
+    backgroundColor: "rgba(255,255,255,0.18)",
+    marginHorizontal: 8,
+  },
+  statIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: "rgba(255,255,255,0.16)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  statValue: { color: WHITE, fontSize: 17, fontWeight: "900" },
+  statLabel: {
+    color: "#E2D5FF",
+    fontSize: 10.5,
+    fontWeight: "600",
+    marginTop: 1,
+  },
+
+  body: { flex: 1, paddingHorizontal: 16, paddingTop: 14 },
+
+  searchBox: {
+    flexDirection: "row",
+    alignItems: "center",
     gap: 9,
-    borderRadius: 15,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: BORDER,
     backgroundColor: WHITE,
-    paddingHorizontal: 13,
-    shadowColor: NAVY,
+    paddingHorizontal: 14,
+    marginBottom: 12,
+    shadowColor: PURPLE_DARK,
     shadowOpacity: 0.04,
     shadowRadius: 8,
     elevation: 1,
   },
   searchInput: { flex: 1, height: 46, color: NAVY, fontSize: 14 },
+
+  filterWrap: {
+    height: 38,
+    marginBottom: 14,
+    justifyContent: "center",
+  },
+  filterPillsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingRight: 8,
+  },
+  pill: {
+    height: 36,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: WHITE,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderColor: BORDER,
+  },
+  pillActive: {
+    backgroundColor: PURPLE,
+    borderColor: PURPLE,
+  },
+  pillText: {
+    color: NAVY,
+    fontSize: 12.5,
+    fontWeight: "800",
+  },
+  pillTextActive: { color: WHITE },
+  pillCountBadge: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 7,
+    paddingHorizontal: 5,
+    backgroundColor: LAVENDER,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  pillCountBadgeActive: {
+    backgroundColor: "rgba(255,255,255,0.22)",
+  },
+  pillCountText: {
+    color: PURPLE,
+    fontSize: 11,
+    fontWeight: "900",
+  },
+  pillCountTextActive: {
+    color: WHITE,
+  },
+
   staffCard: {
     backgroundColor: WHITE,
     borderRadius: 21,
     borderWidth: 1,
     borderColor: BORDER,
     padding: 14,
-    marginBottom: 13,
-    shadowColor: NAVY,
-    shadowOpacity: 0.055,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 5 },
+    marginBottom: 12,
+    shadowColor: PURPLE_DARK,
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
     elevation: 2,
   },
   staffHeader: { flexDirection: "row", alignItems: "center", gap: 12 },
-  avatar: { width: 58, height: 58, borderRadius: 19, backgroundColor: BG },
+  avatar: {
+    width: 58,
+    height: 58,
+    borderRadius: 19,
+    backgroundColor: BG,
+    borderWidth: 1.5,
+    borderColor: "#E4DCFC",
+  },
   avatarFallback: {
     width: 58,
     height: 58,
     borderRadius: 19,
-    backgroundColor: "#EEE7FF",
+    borderWidth: 1,
+    borderColor: "#DFD3FF",
     alignItems: "center",
     justifyContent: "center",
   },
+  avatarInitials: {
+    color: PURPLE,
+    fontSize: 19,
+    fontWeight: "900",
+  },
   staffName: {
     fontSize: 16,
-    fontWeight: "800",
+    fontWeight: "900",
     color: NAVY,
     letterSpacing: -0.2,
   },
-  staffMeta: { fontSize: 12, color: MUTED, marginTop: 4 },
-  salary: { fontSize: 13, fontWeight: "800", color: GREEN, marginTop: 7 },
+  metaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    marginTop: 5,
+  },
+  roleBadge: {
+    backgroundColor: LAVENDER,
+    paddingHorizontal: 8,
+    paddingVertical: 2.5,
+    borderRadius: 7,
+  },
+  roleBadgeText: {
+    color: PURPLE,
+    fontSize: 10.5,
+    fontWeight: "800",
+  },
+  staffPhone: {
+    fontSize: 12,
+    color: MUTED,
+    fontWeight: "600",
+    flexShrink: 1,
+  },
+  salaryRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: 7,
+  },
+  salaryBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: GREEN_SOFT,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  salary: { fontSize: 12, fontWeight: "800", color: GREEN },
+  holidayBadge: {
+    backgroundColor: "#F3F4F6",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  holidayBadgeText: {
+    color: MUTED,
+    fontSize: 10.5,
+    fontWeight: "700",
+  },
+  chevronCircle: {
+    width: 32,
+    height: 32,
+    borderRadius: 11,
+    backgroundColor: "#F6F2FF",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
   contactActions: {
     flexDirection: "row",
     gap: 10,
-    marginTop: 14,
+    marginTop: 13,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: "#F0ECF7",
+    borderTopColor: BORDER,
   },
   contactButton: {
     flex: 1,
-    minHeight: 44,
+    minHeight: 42,
     borderRadius: 13,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
+    gap: 7,
     paddingHorizontal: 10,
   },
   callButton: {
-    backgroundColor: "#F1EAFE",
+    backgroundColor: LAVENDER,
     borderWidth: 1,
-    borderColor: "#E3D5FF",
+    borderColor: "#DDD0FF",
   },
   whatsappButton: { backgroundColor: WHATSAPP },
-  contactButtonText: { fontSize: 14, fontWeight: "800" },
+  contactButtonText: { fontSize: 13.5, fontWeight: "800" },
   disabledButton: {
-    backgroundColor: "#F0F1F5",
+    backgroundColor: "#F3F4F6",
     borderColor: "#E5E7EB",
-    opacity: 0.8,
+    opacity: 0.75,
   },
-  pressedButton: { opacity: 0.78, transform: [{ scale: 0.98 }] },
-  center: { alignItems: "center", paddingTop: 70 },
+  pressedButton: { opacity: 0.8, transform: [{ scale: 0.98 }] },
+
+  center: { alignItems: "center", paddingTop: 70, gap: 10 },
   empty: {
     flexGrow: 1,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 24,
-    paddingTop: 40,
+    paddingTop: 32,
     paddingBottom: 190,
   },
   emptyIcon: {
-    width: 76,
-    height: 76,
-    borderRadius: 25,
-    backgroundColor: "#E9E1FA",
+    width: 72,
+    height: 72,
+    borderRadius: 24,
+    backgroundColor: LAVENDER,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 16,
+    marginBottom: 14,
   },
   emptyTitle: {
-    fontSize: 18,
-    fontWeight: "800",
+    fontSize: 17,
+    fontWeight: "900",
     color: NAVY,
     textAlign: "center",
   },
   emptyText: {
-    fontSize: 14,
+    fontSize: 13,
     color: MUTED,
     textAlign: "center",
-    lineHeight: 21,
-    marginTop: 8,
+    lineHeight: 20,
+    marginTop: 6,
   },
+
   addButton: {
     position: "absolute",
     right: 18,
-    bottom: 104,
     borderRadius: 17,
     overflow: "hidden",
     shadowColor: PURPLE,
-    shadowOpacity: 0.24,
+    shadowOpacity: 0.25,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 5 },
     elevation: 6,
     zIndex: 5,
   },
   addButtonGradient: {
-    minHeight: 52,
+    minHeight: 50,
     borderRadius: 17,
-    paddingHorizontal: 19,
+    paddingHorizontal: 18,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 9,
+    gap: 8,
   },
   addText: { color: WHITE, fontSize: 14, fontWeight: "900" },
 });

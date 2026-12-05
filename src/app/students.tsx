@@ -2,17 +2,21 @@ import React, { useCallback, useMemo, useState } from "react";
 import {
   Image,
   Linking,
+  Modal,
   Pressable,
+  RefreshControl,
   ScrollView,
   StatusBar,
   StyleSheet,
   Text,
   TextInput,
+  TouchableOpacity,
   View,
 } from "react-native";
-import { Feather } from "@expo/vector-icons";
+import { Feather, Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import FloatingTabBar from "../components/FloatingTabBar";
 import { supabase } from "../lib/supabase";
 import AppAlert, { type AppAlertType } from "../components/AppAlert";
@@ -21,14 +25,20 @@ import AppAlert, { type AppAlertType } from "../components/AppAlert";
 // GYANDEEP ACADEMY — STANDARD UI PALETTE
 // ============================================================
 
-const PURPLE_DARK = "#4D0DB5";
-const PURPLE = "#8B5CF6";
-const LAVENDER = "#C4B5FD";
+const PURPLE_DARK = "#44109D";
+const PURPLE = "#611CD0";
+const PURPLE_BRIGHT = "#4C02F7";
+const LAVENDER = "#EDE7FF";
+const NAVY = "#241344";
 const BG = "#F3F3FF";
 const WHITE = "#FFFFFF";
 const TEXT = "#1F2937";
-const MUTED = "#718096";
+const MUTED = "#6B7280";
 const BORDER = "#E8E3F5";
+const GREEN = "#16845D";
+const GREEN_SOFT = "#E7F8F0";
+const RED = "#D94356";
+const RED_SOFT = "#FFF0F2";
 
 type Student = {
   id: string;
@@ -54,6 +64,22 @@ type BatchOption = {
   id: string;
   name: string;
 };
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "S";
+  return parts
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
+}
+
+function formatFrequency(freq?: string): string {
+  if (!freq) return "Fee";
+  return freq
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
 
 // ============================================================
 // SKELETON LOADING
@@ -108,54 +134,54 @@ const skeletonStyles = StyleSheet.create({
     backgroundColor: WHITE,
     borderWidth: 1,
     borderColor: BORDER,
-    borderRadius: 20,
-    padding: 12,
+    borderRadius: 22,
+    padding: 14,
   },
   studentRow: {
     flexDirection: "row",
     alignItems: "flex-start",
-    gap: 11,
+    gap: 12,
   },
   block: {
     backgroundColor: "#E8E3F5",
-    borderRadius: 7,
+    borderRadius: 8,
   },
   avatar: {
-    width: 72,
-    height: 78,
-    borderRadius: 16,
+    width: 68,
+    height: 76,
+    borderRadius: 18,
   },
   details: {
     flex: 1,
     minWidth: 0,
-    gap: 9,
-    paddingTop: 3,
+    gap: 8,
+    paddingTop: 2,
   },
   name: {
-    width: "82%",
+    width: "80%",
     height: 16,
   },
   meta: {
-    width: "65%",
-    height: 11,
-  },
-  className: {
-    width: "45%",
+    width: "58%",
     height: 12,
   },
+  className: {
+    width: "46%",
+    height: 20,
+  },
   fee: {
-    width: "72%",
-    height: 11,
+    width: "70%",
+    height: 12,
   },
   badge: {
-    width: 53,
-    height: 23,
-    borderRadius: 14,
+    width: 58,
+    height: 24,
+    borderRadius: 12,
   },
   batch: {
     width: "65%",
-    height: 11,
-    marginTop: 14,
+    height: 12,
+    marginTop: 12,
   },
   actions: {
     flexDirection: "row",
@@ -164,7 +190,7 @@ const skeletonStyles = StyleSheet.create({
   },
   actionButton: {
     flex: 1,
-    height: 45,
+    height: 42,
     borderRadius: 13,
   },
 });
@@ -174,14 +200,17 @@ const skeletonStyles = StyleSheet.create({
 // ============================================================
 
 export default function StudentsScreen() {
+  const insets = useSafeAreaInsets();
+
   const [rows, setRows] = useState<Student[]>([]);
   const [classes, setClasses] = useState<ClassOption[]>([]);
   const [batches, setBatches] = useState<BatchOption[]>([]);
 
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<"active" | "inactive" | "all">(
-    "active"
+    "active",
   );
   const [classFilter, setClassFilter] = useState("");
   const [batchFilter, setBatchFilter] = useState("");
@@ -189,6 +218,7 @@ export default function StudentsScreen() {
   const [openTopFilter, setOpenTopFilter] = useState<
     "class" | "batch" | null
   >(null);
+  const [previewStudent, setPreviewStudent] = useState<Student | null>(null);
 
   const [alert, setAlert] = useState<{
     visible: boolean;
@@ -205,7 +235,7 @@ export default function StudentsScreen() {
   const warn = (
     title: string,
     message: string,
-    type: AppAlertType = "info"
+    type: AppAlertType = "info",
   ) => {
     setAlert({ visible: true, title, message, type });
   };
@@ -214,8 +244,8 @@ export default function StudentsScreen() {
   // LOAD STUDENTS AND RELATED DATA FROM SUPABASE
   // ----------------------------------------------------------
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (showSkeleton = true) => {
+    if (showSkeleton) setLoading(true);
 
     try {
       const {
@@ -226,18 +256,15 @@ export default function StudentsScreen() {
       if (authError) throw authError;
       if (!user) throw new Error("Please sign in.");
 
-      const { data: memberships, error: membershipError } =
-        await supabase
-          .from("institute_members")
-          .select("institute_id")
-          .eq("user_id", user.id);
+      const { data: memberships, error: membershipError } = await supabase
+        .from("institute_members")
+        .select("institute_id")
+        .eq("user_id", user.id);
 
       if (membershipError) throw membershipError;
 
       if (!memberships?.length) {
-        throw new Error(
-          "Your account is not linked to an institute."
-        );
+        throw new Error("Your account is not linked to an institute.");
       }
 
       if (memberships.length !== 1) {
@@ -246,29 +273,28 @@ export default function StudentsScreen() {
 
       const instituteId = memberships[0].institute_id;
 
-      const [studentResult, classResult, batchResult] =
-        await Promise.all([
-          supabase
-            .from("institute_students")
-            .select(
-              "id,institute_id,full_name,roll_number,phone,photo_path,status,class_id"
-            )
-            .eq("institute_id", instituteId)
-            .order("created_at", { ascending: false }),
+      const [studentResult, classResult, batchResult] = await Promise.all([
+        supabase
+          .from("institute_students")
+          .select(
+            "id,institute_id,full_name,roll_number,phone,photo_path,status,class_id",
+          )
+          .eq("institute_id", instituteId)
+          .order("created_at", { ascending: false }),
 
-          supabase
-            .from("institute_classes")
-            .select("id,name")
-            .eq("institute_id", instituteId)
-            .order("name"),
+        supabase
+          .from("institute_classes")
+          .select("id,name")
+          .eq("institute_id", instituteId)
+          .order("name"),
 
-          supabase
-            .from("institute_batches")
-            .select("id,name")
-            .eq("institute_id", instituteId)
-            .eq("is_active", true)
-            .order("name"),
-        ]);
+        supabase
+          .from("institute_batches")
+          .select("id,name")
+          .eq("institute_id", instituteId)
+          .eq("is_active", true)
+          .order("name"),
+      ]);
 
       if (studentResult.error) throw studentResult.error;
       if (classResult.error) throw classResult.error;
@@ -311,16 +337,14 @@ export default function StudentsScreen() {
       }
 
       const classNames = new Map(
-        classData.map((item) => [item.id, item.name])
+        classData.map((item) => [item.id, item.name]),
       );
 
       const batchNames = new Map(
-        batchData.map((item) => [item.id, item.name])
+        batchData.map((item) => [item.id, item.name]),
       );
 
-      const feeMap = new Map(
-        feeRows.map((item) => [item.student_id, item])
-      );
+      const feeMap = new Map(feeRows.map((item) => [item.student_id, item]));
 
       const fullStudents: Student[] = await Promise.all(
         rawStudents.map(async (student) => {
@@ -342,38 +366,34 @@ export default function StudentsScreen() {
           return {
             ...student,
             photo_path: photoUrl,
-            className:
-              classNames.get(student.class_id) ?? "Class",
+            className: classNames.get(student.class_id) ?? "Class",
             batches: batchLinks
               .filter((link) => link.student_id === student.id)
               .map((link) => batchNames.get(link.batch_id))
               .filter((name): name is string => Boolean(name)),
             fee_frequency: fee?.fee_frequency,
             fee_amount:
-              fee?.fee_amount == null
-                ? undefined
-                : Number(fee.fee_amount),
+              fee?.fee_amount == null ? undefined : Number(fee.fee_amount),
           };
-        })
+        }),
       );
 
       setRows(fullStudents);
     } catch (error: unknown) {
       const message =
-        error instanceof Error
-          ? error.message
-          : "Please try again.";
+        error instanceof Error ? error.message : "Please try again.";
 
       warn("Unable to load students", message, "error");
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
   useFocusEffect(
     useCallback(() => {
       void load();
-    }, [load])
+    }, [load]),
   );
 
   // ----------------------------------------------------------
@@ -387,28 +407,17 @@ export default function StudentsScreen() {
       batches.find((batch) => batch.id === batchFilter)?.name ?? "";
 
     return rows.filter((student) => {
-      const matchesStatus =
-        status === "all" || student.status === status;
-
-      const matchesClass =
-        !classFilter || student.class_id === classFilter;
-
+      const matchesStatus = status === "all" || student.status === status;
+      const matchesClass = !classFilter || student.class_id === classFilter;
       const matchesBatch =
         !batchFilter || student.batches.includes(selectedBatchName);
 
       const searchableText =
-        `${student.full_name} ${student.roll_number} ${
-          student.phone ?? ""
-        }`.toLowerCase();
+        `${student.full_name} ${student.roll_number} ${student.phone ?? ""}`.toLowerCase();
 
       const matchesQuery = searchableText.includes(normalizedQuery);
 
-      return (
-        matchesStatus &&
-        matchesClass &&
-        matchesBatch &&
-        matchesQuery
-      );
+      return matchesStatus && matchesClass && matchesBatch && matchesQuery;
     });
   }, [rows, status, classFilter, batchFilter, batches, query]);
 
@@ -419,22 +428,19 @@ export default function StudentsScreen() {
   // PHONE AND WHATSAPP ACTIONS
   // ----------------------------------------------------------
 
-  const contact = async (
-    phone: string | null,
-    kind: "tel" | "wa"
-  ) => {
+  const contact = async (phone: string | null, kind: "tel" | "wa") => {
     if (!phone?.trim()) {
-      warn(
-        "Phone unavailable",
-        "No phone number is saved for this student."
-      );
+      warn("Phone unavailable", "No phone number is saved for this student.");
       return;
     }
 
+    let digits = phone.replace(/\D/g, "");
+    if (kind === "wa" && digits.length === 10) {
+      digits = `91${digits}`;
+    }
+
     const url =
-      kind === "tel"
-        ? `tel:${phone.trim()}`
-        : `https://wa.me/${phone.replace(/\D/g, "")}`;
+      kind === "tel" ? `tel:${phone.trim()}` : `https://wa.me/${digits}`;
 
     try {
       await Linking.openURL(url);
@@ -442,6 +448,8 @@ export default function StudentsScreen() {
       warn("Cannot open app", "No compatible app was found.");
     }
   };
+
+  const hasActiveFilters = Boolean(classFilter || batchFilter || query.trim());
 
   // ----------------------------------------------------------
   // SCREEN UI
@@ -457,45 +465,43 @@ export default function StudentsScreen() {
 
       {/* Purple gradient header */}
       <LinearGradient
-        colors={["#611CD0", "#44109D", "#4C02F7"]}
+        colors={[PURPLE, PURPLE_DARK, PURPLE_BRIGHT]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
-        style={styles.top}
+        style={[styles.top, { paddingTop: Math.max(insets.top, 12) + 12 }]}
       >
         <View style={styles.titleRow}>
           <View style={styles.headerText}>
             <Text style={styles.eyebrow}>GYANDEEP ACADEMY</Text>
             <Text style={styles.title}>Students</Text>
             <Text style={styles.headerSubtitle}>
-              Manage your students and batches
+              {rows.length} enrolled · Manage classes & batches
             </Text>
           </View>
 
-          <Pressable
+          <TouchableOpacity
             style={styles.circle}
             onPress={() => router.push("/add-students")}
             accessibilityRole="button"
             accessibilityLabel="Add student"
+            activeOpacity={0.8}
           >
-            <Feather
-              name="user-plus"
-              size={20}
-              color={WHITE}
-            />
-          </Pressable>
+            <Ionicons name="person-add" size={19} color={WHITE} />
+          </TouchableOpacity>
 
-          <Pressable
-            style={styles.circle}
+          <TouchableOpacity
+            style={[styles.circle, filters && styles.circleActive]}
             onPress={() => setFilters((current) => !current)}
             accessibilityRole="button"
             accessibilityLabel="Toggle filters"
+            activeOpacity={0.8}
           >
-            <Feather
-              name="sliders"
+            <Ionicons
+              name="options"
               size={20}
-              color={WHITE}
+              color={filters ? PURPLE_DARK : WHITE}
             />
-          </Pressable>
+          </TouchableOpacity>
         </View>
 
         {/* Quick class and batch filters */}
@@ -504,15 +510,11 @@ export default function StudentsScreen() {
             style={styles.topChip}
             onPress={() =>
               setOpenTopFilter((current) =>
-                current === "batch" ? null : "batch"
+                current === "batch" ? null : "batch",
               )
             }
           >
-            <Feather
-              name="layers"
-              size={16}
-              color={LAVENDER}
-            />
+            <Ionicons name="layers" size={16} color={LAVENDER} />
 
             <Text style={styles.topChipText} numberOfLines={1}>
               {batches.find((batch) => batch.id === batchFilter)?.name ??
@@ -520,11 +522,7 @@ export default function StudentsScreen() {
             </Text>
 
             <Feather
-              name={
-                openTopFilter === "batch"
-                  ? "chevron-up"
-                  : "chevron-down"
-              }
+              name={openTopFilter === "batch" ? "chevron-up" : "chevron-down"}
               size={16}
               color={WHITE}
             />
@@ -534,15 +532,11 @@ export default function StudentsScreen() {
             style={styles.topChip}
             onPress={() =>
               setOpenTopFilter((current) =>
-                current === "class" ? null : "class"
+                current === "class" ? null : "class",
               )
             }
           >
-            <Feather
-              name="book-open"
-              size={16}
-              color={LAVENDER}
-            />
+            <Ionicons name="school" size={16} color={LAVENDER} />
 
             <Text style={styles.topChipText} numberOfLines={1}>
               {classes.find((item) => item.id === classFilter)?.name ??
@@ -550,11 +544,7 @@ export default function StudentsScreen() {
             </Text>
 
             <Feather
-              name={
-                openTopFilter === "class"
-                  ? "chevron-up"
-                  : "chevron-down"
-              }
+              name={openTopFilter === "class" ? "chevron-up" : "chevron-down"}
               size={16}
               color={WHITE}
             />
@@ -573,9 +563,7 @@ export default function StudentsScreen() {
                 {
                   id: "",
                   name:
-                    openTopFilter === "batch"
-                      ? "All Batches"
-                      : "All Classes",
+                    openTopFilter === "batch" ? "All Batches" : "All Classes",
                 },
                 ...(openTopFilter === "batch" ? batches : classes),
               ].map((option) => (
@@ -588,21 +576,18 @@ export default function StudentsScreen() {
                     } else {
                       setClassFilter(option.id);
                     }
-
                     setOpenTopFilter(null);
                   }}
                 >
-                  <Text style={styles.topFilterOptionText}>
-                    {option.name}
-                  </Text>
+                  <Text style={styles.topFilterOptionText}>{option.name}</Text>
 
                   {((openTopFilter === "batch" &&
                     batchFilter === option.id) ||
                     (openTopFilter === "class" &&
                       classFilter === option.id)) && (
-                    <Feather
-                      name="check"
-                      size={16}
+                    <Ionicons
+                      name="checkmark-circle"
+                      size={18}
                       color={PURPLE}
                     />
                   )}
@@ -617,17 +602,13 @@ export default function StudentsScreen() {
       <View style={styles.body}>
         {/* Search */}
         <View style={styles.search}>
-          <Feather
-            name="search"
-            size={18}
-            color={MUTED}
-          />
+          <Ionicons name="search" size={18} color={MUTED} />
 
           <TextInput
             value={query}
             onChangeText={setQuery}
-            placeholder="Search name, roll or phone"
-            placeholderTextColor="#95A4B1"
+            placeholder="Search by name, roll no. or phone…"
+            placeholderTextColor="#9CA3AF"
             style={styles.searchInput}
             returnKeyType="search"
             accessibilityLabel="Search students"
@@ -639,11 +620,7 @@ export default function StudentsScreen() {
               accessibilityRole="button"
               accessibilityLabel="Clear search"
             >
-              <Feather
-                name="x-circle"
-                size={18}
-                color={MUTED}
-              />
+              <Ionicons name="close-circle" size={19} color={MUTED} />
             </Pressable>
           )}
         </View>
@@ -652,105 +629,102 @@ export default function StudentsScreen() {
         {filters && (
           <View style={styles.filterBox}>
             <View style={styles.filterHeadingRow}>
-              <Feather
-                name="sliders"
-                size={16}
-                color={PURPLE}
-              />
-              <Text style={styles.filterHeading}>
-                Filter students
-              </Text>
-              <Pressable
-                style={styles.clearFilters}
-                onPress={() => {
-                  setClassFilter("");
-                  setBatchFilter("");
-                  setQuery("");
-                }}
-              >
-                <Text style={styles.clearFiltersText}>Clear all</Text>
-              </Pressable>
+              <Ionicons name="funnel" size={15} color={PURPLE} />
+              <Text style={styles.filterHeading}>Filter students</Text>
+              {hasActiveFilters ? (
+                <Pressable
+                  style={styles.clearFilters}
+                  onPress={() => {
+                    setClassFilter("");
+                    setBatchFilter("");
+                    setQuery("");
+                  }}
+                >
+                  <Text style={styles.clearFiltersText}>Clear all</Text>
+                </Pressable>
+              ) : null}
             </View>
 
             <Text style={styles.filterTitle}>Class</Text>
-
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              {[{ id: "", name: "All Classes" }, ...classes].map(
-                (item) => (
-                  <Pressable
-                    key={item.id || "all-classes"}
-                    onPress={() => setClassFilter(item.id)}
+              {[{ id: "", name: "All Classes" }, ...classes].map((item) => (
+                <Pressable
+                  key={item.id || "all-classes"}
+                  onPress={() => setClassFilter(item.id)}
+                  style={[
+                    styles.filterChip,
+                    classFilter === item.id && styles.filterOn,
+                  ]}
+                >
+                  <Text
                     style={[
-                      styles.filterChip,
-                      classFilter === item.id && styles.filterOn,
+                      styles.filterChipText,
+                      classFilter === item.id && styles.filterTextOn,
                     ]}
                   >
-                    <Text
-                      style={[
-                        styles.filterChipText,
-                        classFilter === item.id && styles.filterTextOn,
-                      ]}
-                    >
-                      {item.name}
-                    </Text>
-                  </Pressable>
-                )
-              )}
+                    {item.name}
+                  </Text>
+                </Pressable>
+              ))}
             </ScrollView>
 
             <Text style={styles.filterTitle}>Batch</Text>
-
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              {[{ id: "", name: "All Batches" }, ...batches].map(
-                (item) => (
-                  <Pressable
-                    key={item.id || "all-batches"}
-                    onPress={() => setBatchFilter(item.id)}
+              {[{ id: "", name: "All Batches" }, ...batches].map((item) => (
+                <Pressable
+                  key={item.id || "all-batches"}
+                  onPress={() => setBatchFilter(item.id)}
+                  style={[
+                    styles.filterChip,
+                    batchFilter === item.id && styles.filterOn,
+                  ]}
+                >
+                  <Text
                     style={[
-                      styles.filterChip,
-                      batchFilter === item.id && styles.filterOn,
+                      styles.filterChipText,
+                      batchFilter === item.id && styles.filterTextOn,
                     ]}
                   >
-                    <Text
-                      style={[
-                        styles.filterChipText,
-                        batchFilter === item.id && styles.filterTextOn,
-                      ]}
-                    >
-                      {item.name}
-                    </Text>
-                  </Pressable>
-                )
-              )}
+                    {item.name}
+                  </Text>
+                </Pressable>
+              ))}
             </ScrollView>
           </View>
         )}
 
         {/* Status tabs */}
         <View style={styles.tabs}>
-          {(["active", "inactive", "all"] as const).map((value) => (
-            <Pressable
-              key={value}
-              onPress={() => setStatus(value)}
-              style={[
-                styles.tab,
-                status === value && styles.tabOn,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.tabText,
-                  status === value && styles.tabTextOn,
-                ]}
+          {(["active", "inactive", "all"] as const).map((value) => {
+            const activeTab = status === value;
+            const tabIcon: React.ComponentProps<typeof Ionicons>["name"] =
+              value === "active"
+                ? "checkmark-circle"
+                : value === "inactive"
+                  ? "pause-circle"
+                  : "people";
+
+            return (
+              <Pressable
+                key={value}
+                onPress={() => setStatus(value)}
+                style={[styles.tab, activeTab && styles.tabOn]}
               >
-                {value === "active"
-                  ? `Active ${count("active")}`
-                  : value === "inactive"
-                    ? `Inactive ${count("inactive")}`
-                    : `All ${rows.length}`}
-              </Text>
-            </Pressable>
-          ))}
+                <Ionicons
+                  name={tabIcon}
+                  size={14}
+                  color={activeTab ? WHITE : MUTED}
+                />
+                <Text style={[styles.tabText, activeTab && styles.tabTextOn]}>
+                  {value === "active"
+                    ? `Active (${count("active")})`
+                    : value === "inactive"
+                      ? `Inactive (${count("inactive")})`
+                      : `All (${rows.length})`}
+                </Text>
+              </Pressable>
+            );
+          })}
         </View>
 
         {/* Skeleton, empty state, or student list */}
@@ -764,16 +738,10 @@ export default function StudentsScreen() {
         ) : filtered.length === 0 ? (
           <View style={styles.center}>
             <View style={styles.emptyIcon}>
-              <Feather
-                name="users"
-                size={32}
-                color={PURPLE}
-              />
+              <Ionicons name="people" size={32} color={PURPLE} />
             </View>
 
-            <Text style={styles.emptyTitle}>
-              No students found
-            </Text>
+            <Text style={styles.emptyTitle}>No students found</Text>
 
             <Text style={styles.emptyText}>
               {rows.length
@@ -786,11 +754,7 @@ export default function StudentsScreen() {
                 style={styles.addButton}
                 onPress={() => router.push("/add-students")}
               >
-                <Feather
-                  name="plus"
-                  size={18}
-                  color={WHITE}
-                />
+                <Ionicons name="person-add" size={17} color={WHITE} />
                 <Text style={styles.addText}>Add Student</Text>
               </Pressable>
             )}
@@ -799,175 +763,325 @@ export default function StudentsScreen() {
           <ScrollView
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.studentList}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => {
+                  setRefreshing(true);
+                  void load(false);
+                }}
+                tintColor={PURPLE}
+              />
+            }
           >
-            {filtered.map((student) => (
-              <Pressable
-                key={student.id}
-                style={styles.card}
-                onPress={() =>
-                  router.push({
-                    pathname: "/student-details",
-                    params: { id: student.id },
-                  })
-                }
-                accessibilityRole="button"
-                accessibilityLabel={`View ${student.full_name} details`}
-              >
-                <View style={styles.studentRow}>
-                  {student.photo_path ? (
-                    <Image
-                      source={{ uri: student.photo_path }}
-                      style={styles.avatar}
-                      resizeMode="cover"
-                    />
-                  ) : (
-                    <View style={styles.avatarEmpty}>
-                      <Feather
-                        name="user"
-                        size={27}
+            {filtered.map((student) => {
+              const isActive = student.status === "active";
+              const hasPhone = Boolean(student.phone?.trim());
+
+              return (
+                <Pressable
+                  key={student.id}
+                  style={({ pressed }) => [
+                    styles.card,
+                    pressed && styles.cardPressed,
+                  ]}
+                  onPress={() =>
+                    router.push({
+                      pathname: "/student-details",
+                      params: { id: student.id },
+                    })
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel={`View ${student.full_name} details`}
+                >
+                  {/* Top Profile Row */}
+                  <View style={styles.studentRow}>
+                    <TouchableOpacity
+                      activeOpacity={0.85}
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        setPreviewStudent(student);
+                      }}
+                      style={styles.avatarWrap}
+                      accessibilityLabel={`Preview ${student.full_name}'s photo`}
+                    >
+                      {student.photo_path ? (
+                        <Image
+                          source={{ uri: student.photo_path }}
+                          style={styles.avatar}
+                          resizeMode="cover"
+                        />
+                      ) : (
+                        <LinearGradient
+                          colors={["#F2ECFF", "#DFD3FF"]}
+                          style={styles.avatarEmpty}
+                        >
+                          <Text style={styles.avatarInitials}>
+                            {getInitials(student.full_name)}
+                          </Text>
+                        </LinearGradient>
+                      )}
+                    </TouchableOpacity>
+
+                    <View style={styles.studentDetails}>
+                      <View style={styles.nameHeaderRow}>
+                        <Text style={styles.name} numberOfLines={1}>
+                          {student.full_name}
+                        </Text>
+
+                        <View
+                          style={[
+                            styles.badge,
+                            isActive ? styles.active : styles.inactive,
+                          ]}
+                        >
+                          <View
+                            style={[
+                              styles.badgeDot,
+                              isActive
+                                ? styles.activeDot
+                                : styles.inactiveDot,
+                            ]}
+                          />
+                          <Text
+                            style={[
+                              styles.badgeText,
+                              !isActive && styles.inactiveBadgeText,
+                            ]}
+                          >
+                            {isActive ? "Active" : "Inactive"}
+                          </Text>
+                        </View>
+                      </View>
+
+                      {/* Roll Number & Class Tag Row */}
+                      <View style={styles.tagCluster}>
+                        <View style={styles.rollPill}>
+                          <Ionicons
+                            name="id-card-outline"
+                            size={12}
+                            color={MUTED}
+                          />
+                          <Text style={styles.rollText}>
+                            Roll {student.roll_number || "N/A"}
+                          </Text>
+                        </View>
+
+                        <View style={styles.classPill}>
+                          <Ionicons
+                            name="school-outline"
+                            size={12}
+                            color={PURPLE}
+                          />
+                          <Text style={styles.className} numberOfLines={1}>
+                            {student.className}
+                          </Text>
+                        </View>
+                      </View>
+
+                      {/* Phone & Fee Info */}
+                      <View style={styles.infoLine}>
+                        <Ionicons
+                          name="call-outline"
+                          size={13}
+                          color={hasPhone ? NAVY : MUTED}
+                        />
+                        <Text
+                          style={[
+                            styles.infoText,
+                            !hasPhone && { color: MUTED },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {hasPhone ? student.phone : "No phone number"}
+                        </Text>
+                      </View>
+
+                      <View style={styles.infoLine}>
+                        <Ionicons
+                          name="wallet-outline"
+                          size={13}
+                          color={student.fee_amount != null ? GREEN : MUTED}
+                        />
+                        <Text
+                          style={[
+                            styles.feeText,
+                            student.fee_amount != null && {
+                              color: NAVY,
+                              fontWeight: "700",
+                            },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {student.fee_amount != null
+                            ? `₹${Number(student.fee_amount).toLocaleString(
+                                "en-IN",
+                              )} · ${formatFrequency(student.fee_frequency)}`
+                            : "Fee not configured"}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+
+                  {/* Batches Strip */}
+                  {student.batches.length > 0 && (
+                    <View style={styles.batchContainer}>
+                      <Ionicons
+                        name="layers-outline"
+                        size={14}
                         color={PURPLE}
                       />
+                      <Text style={styles.batchText} numberOfLines={1}>
+                        {student.batches.join("  •  ")}
+                      </Text>
                     </View>
                   )}
 
-                  <View style={styles.studentDetails}>
-                    <Text style={styles.name} numberOfLines={2}>
-                      {student.full_name}
-                    </Text>
-
-                    <Text style={styles.meta} numberOfLines={1}>
-                      Roll: {student.roll_number}
-                    </Text>
-
-                    {student.phone ? (
-                      <Text style={styles.meta} numberOfLines={1}>
-                        {student.phone}
-                      </Text>
-                    ) : null}
-
-                    <View style={styles.classPill}>
-                      <Feather
-                        name="book-open"
-                        size={12}
-                        color={PURPLE_DARK}
-                      />
-                      <Text style={styles.className} numberOfLines={1}>
-                        {student.className}
-                      </Text>
-                    </View>
-
-                    <Text style={styles.feeText} numberOfLines={2}>
-                      {student.fee_amount != null
-                        ? `₹${Number(student.fee_amount).toLocaleString(
-                            "en-IN"
-                          )} · ${student.fee_frequency?.replace(/_/g, " ") ?? "Fee"}`
-                        : "Fee not configured"}
-                    </Text>
-                  </View>
-
-                  <View
-                    style={[
-                      styles.badge,
-                      student.status === "active"
-                        ? styles.active
-                        : styles.inactive,
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.badgeDot,
-                        student.status === "active"
-                          ? styles.activeDot
-                          : styles.inactiveDot,
-                      ]}
-                    />
-                    <Text
-                      style={[
-                        styles.badgeText,
-                        student.status !== "active" &&
-                          styles.inactiveBadgeText,
-                      ]}
+                  {/* Bottom Quick Action Bar */}
+                  <View style={styles.actions}>
+                    <TouchableOpacity
+                      style={[styles.wa, !hasPhone && styles.actionDisabled]}
+                      onPress={(event) => {
+                        event.stopPropagation();
+                        void contact(student.phone, "wa");
+                      }}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`WhatsApp ${student.full_name}`}
                     >
-                      {student.status === "active"
-                        ? "Active"
-                        : "Inactive"}
-                    </Text>
+                      <Ionicons
+                        name="logo-whatsapp"
+                        size={16}
+                        color={hasPhone ? GREEN : MUTED}
+                      />
+                      <Text
+                        style={[
+                          styles.waText,
+                          !hasPhone && { color: MUTED },
+                        ]}
+                      >
+                        WhatsApp
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={[styles.call, !hasPhone && styles.actionDisabled]}
+                      onPress={(event) => {
+                        event.stopPropagation();
+                        void contact(student.phone, "tel");
+                      }}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Call ${student.full_name}`}
+                    >
+                      <Ionicons
+                        name="call"
+                        size={15}
+                        color={hasPhone ? PURPLE : MUTED}
+                      />
+                      <Text
+                        style={[
+                          styles.callText,
+                          !hasPhone && { color: MUTED },
+                        ]}
+                      >
+                        Call
+                      </Text>
+                    </TouchableOpacity>
+
+                    <View style={styles.profileChevron}>
+                      <Feather name="chevron-right" size={18} color={PURPLE} />
+                    </View>
                   </View>
-                </View>
-
-                {student.batches.length > 0 && (
-                  <View style={styles.batchRow}>
-                    <Feather
-                      name="layers"
-                      size={13}
-                      color={MUTED}
-                    />
-                    <Text style={styles.batchText} numberOfLines={2}>
-                      {student.batches.join(", ")}
-                    </Text>
-                  </View>
-                )}
-
-                <View style={styles.actions}>
-                  <Pressable
-                    style={styles.wa}
-                    onPress={(event) => {
-                      event.stopPropagation();
-                      void contact(student.phone, "wa");
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel={`WhatsApp ${student.full_name}`}
-                  >
-                    <Feather
-                      name="message-circle"
-                      size={17}
-                      color={WHITE}
-                    />
-                    <Text style={styles.actionButtonText}>
-                      WhatsApp
-                    </Text>
-                  </Pressable>
-
-                  <Pressable
-                    style={styles.call}
-                    onPress={(event) => {
-                      event.stopPropagation();
-                      void contact(student.phone, "tel");
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Call ${student.full_name}`}
-                  >
-                    <Feather
-                      name="phone"
-                      size={16}
-                      color={WHITE}
-                    />
-                    <Text style={styles.actionButtonText}>
-                      Call
-                    </Text>
-                  </Pressable>
-                </View>
-              </Pressable>
-            ))}
+                </Pressable>
+              );
+            })}
           </ScrollView>
         )}
       </View>
 
-      {/* Persistent bottom navigation: visible in loading, empty and list states */}
+      {/* Persistent bottom navigation */}
       <FloatingTabBar />
 
       {/* Floating add button */}
       {!loading && rows.length > 0 && (
-        <Pressable
+        <TouchableOpacity
           style={styles.fab}
           onPress={() => router.push("/add-students")}
+          activeOpacity={0.85}
           accessibilityRole="button"
           accessibilityLabel="Add a student"
         >
-          <Feather name="plus" size={22} color={WHITE} />
+          <Ionicons name="person-add" size={18} color={WHITE} />
           <Text style={styles.fabText}>Add Student</Text>
-        </Pressable>
+        </TouchableOpacity>
       )}
+
+      {/* Student Photo Preview Popup */}
+      <Modal
+        visible={Boolean(previewStudent)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreviewStudent(null)}
+      >
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => setPreviewStudent(null)}
+        >
+          <Pressable style={styles.modalCard} onPress={() => {}}>
+            <TouchableOpacity
+              style={styles.modalClose}
+              onPress={() => setPreviewStudent(null)}
+            >
+              <Ionicons name="close" size={20} color={NAVY} />
+            </TouchableOpacity>
+
+            <LinearGradient
+              colors={[PURPLE, PURPLE_DARK, PURPLE_BRIGHT]}
+              style={styles.modalPhotoFrame}
+            >
+              {previewStudent?.photo_path ? (
+                <Image
+                  source={{ uri: previewStudent.photo_path }}
+                  style={styles.modalPhoto}
+                  resizeMode="cover"
+                />
+              ) : (
+                <View style={styles.modalPhotoFallback}>
+                  <Text style={styles.modalInitials}>
+                    {getInitials(previewStudent?.full_name ?? "S")}
+                  </Text>
+                </View>
+              )}
+            </LinearGradient>
+
+            <Text style={styles.modalName}>
+              {previewStudent?.full_name}
+            </Text>
+            <Text style={styles.modalSub}>
+              Roll {previewStudent?.roll_number || "N/A"} ·{" "}
+              {previewStudent?.className}
+            </Text>
+
+            <TouchableOpacity
+              style={styles.modalPrimaryBtn}
+              onPress={() => {
+                const id = previewStudent?.id;
+                setPreviewStudent(null);
+                if (id) {
+                  router.push({
+                    pathname: "/student-details",
+                    params: { id },
+                  });
+                }
+              }}
+            >
+              <Ionicons name="person-circle-outline" size={19} color={WHITE} />
+              <Text style={styles.modalPrimaryText}>Open Full Profile</Text>
+            </TouchableOpacity>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       <AppAlert
         visible={alert.visible}
@@ -996,19 +1110,18 @@ const styles = StyleSheet.create({
   },
 
   top: {
-    paddingTop: 35,
     paddingHorizontal: 18,
-    paddingBottom: 19,
-    borderBottomLeftRadius: 25,
-    borderBottomRightRadius: 25,
+    paddingBottom: 18,
+    borderBottomLeftRadius: 26,
+    borderBottomRightRadius: 26,
     overflow: "hidden",
   },
 
   titleRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 9,
-    marginBottom: 18,
+    gap: 10,
+    marginBottom: 16,
   },
 
   headerText: {
@@ -1019,32 +1132,37 @@ const styles = StyleSheet.create({
   eyebrow: {
     color: LAVENDER,
     fontSize: 9,
-    fontWeight: "800",
-    letterSpacing: 1.6,
-    marginBottom: 4,
+    fontWeight: "900",
+    letterSpacing: 1.5,
+    marginBottom: 3,
   },
 
   title: {
     color: WHITE,
-    fontSize: 27,
-    fontWeight: "800",
+    fontSize: 25,
+    fontWeight: "900",
   },
 
   headerSubtitle: {
     color: "#F3EFFF",
-    fontSize: 11,
-    marginTop: 4,
+    fontSize: 11.5,
+    marginTop: 2,
   },
 
   circle: {
     width: 41,
     height: 41,
     borderRadius: 14,
-    backgroundColor: "rgba(255,255,255,0.15)",
+    backgroundColor: "rgba(255,255,255,0.16)",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.25)",
+    borderColor: "rgba(255,255,255,0.26)",
     alignItems: "center",
     justifyContent: "center",
+  },
+
+  circleActive: {
+    backgroundColor: WHITE,
+    borderColor: WHITE,
   },
 
   topFilters: {
@@ -1058,24 +1176,24 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 7,
-    backgroundColor: "rgba(255,255,255,0.13)",
+    backgroundColor: "rgba(255,255,255,0.14)",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.19)",
+    borderColor: "rgba(255,255,255,0.22)",
     borderRadius: 14,
-    paddingHorizontal: 11,
-    paddingVertical: 13,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
   },
 
   topChipText: {
     flex: 1,
     color: WHITE,
     fontWeight: "700",
-    fontSize: 12,
+    fontSize: 12.5,
   },
 
   topFilterMenu: {
     backgroundColor: WHITE,
-    borderRadius: 14,
+    borderRadius: 15,
     marginTop: 10,
     overflow: "hidden",
   },
@@ -1102,7 +1220,8 @@ const styles = StyleSheet.create({
 
   body: {
     flex: 1,
-    padding: 16,
+    paddingHorizontal: 16,
+    paddingTop: 14,
   },
 
   search: {
@@ -1114,72 +1233,74 @@ const styles = StyleSheet.create({
     borderRadius: 15,
     borderWidth: 1,
     borderColor: BORDER,
-    marginBottom: 12,
+    marginBottom: 11,
   },
 
   searchInput: {
     flex: 1,
-    minHeight: 46,
+    minHeight: 44,
     color: TEXT,
-    fontSize: 14,
+    fontSize: 13.5,
   },
 
   filterBox: {
     backgroundColor: WHITE,
     padding: 13,
-    borderRadius: 16,
+    borderRadius: 17,
     borderWidth: 1,
     borderColor: BORDER,
-    marginBottom: 12,
-    gap: 8,
+    marginBottom: 11,
+    gap: 6,
   },
 
   filterHeadingRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 7,
-    marginBottom: 4,
+    marginBottom: 2,
   },
 
   filterHeading: {
     flex: 1,
-    color: TEXT,
+    color: NAVY,
     fontSize: 13,
-    fontWeight: "800",
+    fontWeight: "900",
   },
 
   clearFilters: {
-    paddingVertical: 5,
-    paddingHorizontal: 7,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    backgroundColor: LAVENDER,
+    borderRadius: 8,
   },
 
   clearFiltersText: {
-    color: PURPLE_DARK,
-    fontSize: 12,
-    fontWeight: "700",
+    color: PURPLE,
+    fontSize: 11,
+    fontWeight: "800",
   },
 
   filterTitle: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: "800",
-    color: TEXT,
+    color: MUTED,
     marginTop: 4,
   },
 
   filterChip: {
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 18,
+    paddingVertical: 7,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: BORDER,
     marginRight: 7,
-    marginVertical: 5,
+    marginVertical: 4,
     backgroundColor: WHITE,
   },
 
   filterOn: {
-    backgroundColor: PURPLE_DARK,
-    borderColor: PURPLE_DARK,
+    backgroundColor: PURPLE,
+    borderColor: PURPLE,
   },
 
   filterChipText: {
@@ -1195,29 +1316,32 @@ const styles = StyleSheet.create({
   tabs: {
     flexDirection: "row",
     gap: 8,
-    marginBottom: 14,
+    marginBottom: 13,
   },
 
   tab: {
     flex: 1,
+    flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
     backgroundColor: WHITE,
     borderWidth: 1,
     borderColor: BORDER,
-    borderRadius: 24,
-    paddingHorizontal: 7,
-    paddingVertical: 10,
+    borderRadius: 14,
+    paddingHorizontal: 6,
+    paddingVertical: 9,
   },
 
   tabOn: {
-    backgroundColor: PURPLE_DARK,
-    borderColor: PURPLE_DARK,
+    backgroundColor: PURPLE,
+    borderColor: PURPLE,
   },
 
   tabText: {
-    fontSize: 12,
+    fontSize: 11.5,
     color: MUTED,
-    fontWeight: "700",
+    fontWeight: "800",
   },
 
   tabTextOn: {
@@ -1229,38 +1353,59 @@ const styles = StyleSheet.create({
   },
 
   studentList: {
-    paddingBottom: 160,
+    paddingBottom: 165,
     gap: 12,
   },
 
+  // Enhanced Student Card
   card: {
     backgroundColor: WHITE,
     borderWidth: 1,
     borderColor: BORDER,
-    borderRadius: 20,
-    padding: 12,
+    borderRadius: 22,
+    padding: 14,
+    shadowColor: PURPLE_DARK,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    elevation: 2,
+  },
+
+  cardPressed: {
+    opacity: 0.94,
   },
 
   studentRow: {
     flexDirection: "row",
     alignItems: "flex-start",
-    gap: 11,
+    gap: 12,
+  },
+
+  avatarWrap: {
+    width: 68,
+    height: 76,
+    borderRadius: 18,
+    overflow: "hidden",
+    borderWidth: 1.5,
+    borderColor: "#DFD5FA",
+    backgroundColor: LAVENDER,
   },
 
   avatar: {
-    width: 72,
-    height: 78,
-    borderRadius: 16,
-    backgroundColor: "#E8E3F5",
+    width: "100%",
+    height: "100%",
   },
 
   avatarEmpty: {
-    width: 72,
-    height: 78,
-    borderRadius: 16,
-    backgroundColor: "#F0EBFF",
+    flex: 1,
     alignItems: "center",
     justifyContent: "center",
+  },
+
+  avatarInitials: {
+    color: PURPLE,
+    fontSize: 22,
+    fontWeight: "900",
   },
 
   studentDetails: {
@@ -1268,60 +1413,97 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
 
+  nameHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+
   name: {
+    flex: 1,
     fontSize: 16,
-    lineHeight: 21,
-    fontWeight: "800",
+    fontWeight: "900",
+    color: NAVY,
+  },
+
+  tagCluster: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: 6,
+  },
+
+  rollPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: "#F3F4F6",
+    borderRadius: 8,
+    paddingHorizontal: 7,
+    paddingVertical: 3.5,
+  },
+
+  rollText: {
+    fontSize: 11,
+    fontWeight: "700",
     color: TEXT,
   },
 
-  meta: {
-    fontSize: 11,
-    color: MUTED,
-    marginTop: 5,
-  },
-
   classPill: {
-    alignSelf: "flex-start",
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
-    backgroundColor: "#F0EBFF",
+    gap: 4,
+    backgroundColor: LAVENDER,
     borderRadius: 8,
     paddingHorizontal: 8,
-    paddingVertical: 5,
-    marginTop: 7,
-    maxWidth: "100%",
+    paddingVertical: 3.5,
+    maxWidth: "62%",
   },
 
   className: {
     fontSize: 11,
-    color: PURPLE_DARK,
+    color: PURPLE,
     fontWeight: "800",
     flexShrink: 1,
   },
 
+  infoLine: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: 6,
+  },
+
+  infoText: {
+    flex: 1,
+    fontSize: 12,
+    color: NAVY,
+    fontWeight: "600",
+  },
+
   feeText: {
-    fontSize: 11,
+    flex: 1,
+    fontSize: 11.5,
     color: MUTED,
-    marginTop: 7,
   },
 
   badge: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
-    borderRadius: 18,
+    gap: 4,
+    borderRadius: 10,
     paddingHorizontal: 8,
-    paddingVertical: 6,
+    paddingVertical: 4,
   },
 
   active: {
-    backgroundColor: "#E8F7EE",
+    backgroundColor: GREEN_SOFT,
   },
 
   inactive: {
-    backgroundColor: "#FDECEC",
+    backgroundColor: RED_SOFT,
   },
 
   badgeDot: {
@@ -1331,69 +1513,101 @@ const styles = StyleSheet.create({
   },
 
   activeDot: {
-    backgroundColor: "#16834A",
+    backgroundColor: GREEN,
   },
 
   inactiveDot: {
-    backgroundColor: "#D62828",
+    backgroundColor: RED,
   },
 
   badgeText: {
     fontSize: 10,
     fontWeight: "800",
-    color: "#16834A",
+    color: GREEN,
   },
 
   inactiveBadgeText: {
-    color: "#D62828",
+    color: RED,
   },
 
-  batchRow: {
+  batchContainer: {
     flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 6,
-    marginTop: 12,
+    alignItems: "center",
+    gap: 7,
+    backgroundColor: "#F8F6FF",
+    borderWidth: 1,
+    borderColor: "#ECE6FF",
+    borderRadius: 11,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    marginTop: 11,
   },
 
   batchText: {
     flex: 1,
-    fontSize: 11,
-    color: MUTED,
-    lineHeight: 16,
+    fontSize: 11.5,
+    color: NAVY,
+    fontWeight: "700",
   },
 
   actions: {
     flexDirection: "row",
-    gap: 10,
-    marginTop: 14,
-  },
-
-  actionButtonText: {
-    color: WHITE,
-    fontSize: 12,
-    fontWeight: "800",
+    alignItems: "center",
+    gap: 9,
+    marginTop: 12,
   },
 
   wa: {
     flex: 1,
-    minHeight: 44,
+    minHeight: 40,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
-    borderRadius: 13,
-    backgroundColor: "#128C50",
+    gap: 7,
+    borderRadius: 12,
+    backgroundColor: GREEN_SOFT,
+    borderWidth: 1,
+    borderColor: "#C8ECDA",
+  },
+
+  waText: {
+    color: GREEN,
+    fontSize: 12,
+    fontWeight: "900",
   },
 
   call: {
     flex: 1,
-    minHeight: 44,
+    minHeight: 40,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
-    borderRadius: 13,
-    backgroundColor: PURPLE_DARK,
+    gap: 7,
+    borderRadius: 12,
+    backgroundColor: "#F3EFFF",
+    borderWidth: 1,
+    borderColor: "#DDD1FF",
+  },
+
+  callText: {
+    color: PURPLE,
+    fontSize: 12,
+    fontWeight: "900",
+  },
+
+  actionDisabled: {
+    opacity: 0.55,
+  },
+
+  profileChevron: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: BG,
+    borderWidth: 1,
+    borderColor: BORDER,
+    alignItems: "center",
+    justifyContent: "center",
   },
 
   center: {
@@ -1407,15 +1621,15 @@ const styles = StyleSheet.create({
     width: 68,
     height: 68,
     borderRadius: 22,
-    backgroundColor: "#F0EBFF",
+    backgroundColor: LAVENDER,
     alignItems: "center",
     justifyContent: "center",
   },
 
   emptyTitle: {
     fontSize: 18,
-    fontWeight: "800",
-    color: TEXT,
+    fontWeight: "900",
+    color: NAVY,
     marginTop: 14,
   },
 
@@ -1432,7 +1646,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 7,
-    backgroundColor: PURPLE_DARK,
+    backgroundColor: PURPLE,
     paddingHorizontal: 18,
     paddingVertical: 12,
     borderRadius: 13,
@@ -1447,26 +1661,112 @@ const styles = StyleSheet.create({
 
   fab: {
     position: "absolute",
-    right: 20,
-    bottom: 105,
+    right: 18,
+    bottom: 102,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    backgroundColor: PURPLE_DARK,
-    paddingHorizontal: 19,
-    paddingVertical: 15,
-    borderRadius: 25,
-    elevation: 5,
+    backgroundColor: PURPLE,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderRadius: 24,
+    elevation: 6,
     shadowColor: PURPLE_DARK,
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
+    shadowOpacity: 0.28,
     shadowRadius: 8,
   },
 
   fabText: {
     color: WHITE,
     fontSize: 13,
-    fontWeight: "800",
+    fontWeight: "900",
+  },
+
+  // Photo Preview Modal
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(24, 12, 48, 0.68)",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 24,
+  },
+  modalCard: {
+    width: "100%",
+    maxWidth: 340,
+    borderRadius: 28,
+    backgroundColor: WHITE,
+    padding: 22,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "#E7E0FA",
+  },
+  modalClose: {
+    position: "absolute",
+    top: 13,
+    right: 13,
+    zIndex: 2,
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: "#F4F1FC",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  modalPhotoFrame: {
+    width: 176,
+    height: 192,
+    borderRadius: 28,
+    padding: 4,
+    marginTop: 10,
+  },
+  modalPhoto: {
+    width: "100%",
+    height: "100%",
+    borderRadius: 24,
+    backgroundColor: LAVENDER,
+  },
+  modalPhotoFallback: {
+    width: "100%",
+    height: "100%",
+    borderRadius: 24,
+    backgroundColor: LAVENDER,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  modalInitials: {
+    color: PURPLE,
+    fontSize: 44,
+    fontWeight: "900",
+  },
+  modalName: {
+    color: NAVY,
+    fontSize: 19,
+    fontWeight: "900",
+    marginTop: 16,
+    textAlign: "center",
+  },
+  modalSub: {
+    color: MUTED,
+    fontSize: 12.5,
+    fontWeight: "600",
+    marginTop: 4,
+  },
+  modalPrimaryBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    width: "100%",
+    backgroundColor: PURPLE,
+    paddingVertical: 14,
+    borderRadius: 14,
+    marginTop: 18,
+  },
+  modalPrimaryText: {
+    color: WHITE,
+    fontSize: 13.5,
+    fontWeight: "900",
   },
 });
