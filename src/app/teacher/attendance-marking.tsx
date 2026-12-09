@@ -21,10 +21,12 @@ import AppAlert, { type AppAlertType } from "../../components/AppAlert";
 
 const PURPLE = "#611CD0";
 const PURPLE_DARK = "#44109D";
-const PURPLE_BRIGHT = "#4C02F7";
-const LAVENDER = "#EDE7FF";
+const PINK = "#E94D88";
+const PINK_DARK = "#C82D69";
+const PINK_SOFT = "#FCE8F1";
+const LAVENDER = "#EFE7FF";
 const NAVY = "#241344";
-const BG = "#F3F3FF";
+const BG = "#F4F3FF";
 const WHITE = "#FFFFFF";
 const MUTED = "#6B7280";
 const BORDER = "#E8E3F5";
@@ -34,6 +36,8 @@ const RED = "#D94356";
 const RED_SOFT = "#FFF0F2";
 const AMBER = "#B7791F";
 const AMBER_SOFT = "#FFF5DA";
+
+const HEADER_GRADIENT = ["#D93877", "#8B1EC4", PURPLE_DARK] as const;
 
 type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
 
@@ -467,10 +471,10 @@ export default function TeacherAttendanceMarkingScreen() {
 
   return (
     <View style={styles.screen}>
-      <StatusBar barStyle="light-content" backgroundColor={PURPLE_DARK} />
+      <StatusBar barStyle="light-content" backgroundColor={PINK_DARK} />
 
       <LinearGradient
-        colors={[PURPLE, PURPLE_DARK, PURPLE_BRIGHT]}
+        colors={HEADER_GRADIENT}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={[styles.header, { paddingTop: Math.max(insets.top, 12) + 8 }]}
@@ -496,32 +500,38 @@ export default function TeacherAttendanceMarkingScreen() {
         </View>
       </LinearGradient>
 
-      {/* Stats + Progress Card */}
+      {/* Stats + Progress + Search + Filter */}
       <View style={styles.topSummaryWrap}>
         <View style={styles.statsRow}>
-          {OPTIONS.map((o) => (
-            <Pressable
-              key={o.code}
-              onPress={() =>
-                setFilter((prev) => (prev === o.code ? "all" : o.code))
-              }
-              style={[
-                styles.statCard,
-                { backgroundColor: o.color },
-                filter === o.code && { borderColor: o.ink, borderWidth: 1.5 },
-              ]}
-            >
-              <View style={styles.statTopRow}>
-                <Ionicons name={o.icon} size={15} color={o.ink} />
-                <Text style={[styles.statNumber, { color: o.ink }]}>
-                  {counts[o.code]}
+          {OPTIONS.map((o) => {
+            const isSelectedFilter = filter === o.code;
+            return (
+              <Pressable
+                key={o.code}
+                onPress={() =>
+                  setFilter((prev) => (prev === o.code ? "all" : o.code))
+                }
+                style={[
+                  styles.statCard,
+                  { backgroundColor: o.color },
+                  isSelectedFilter && {
+                    borderColor: o.ink,
+                    borderWidth: 1.6,
+                  },
+                ]}
+              >
+                <View style={styles.statTopRow}>
+                  <Ionicons name={o.icon} size={15} color={o.ink} />
+                  <Text style={[styles.statNumber, { color: o.ink }]}>
+                    {counts[o.code]}
+                  </Text>
+                </View>
+                <Text style={[styles.statLabel, { color: o.ink }]}>
+                  {o.label}
                 </Text>
-              </View>
-              <Text style={[styles.statLabel, { color: o.ink }]}>
-                {o.label}
-              </Text>
-            </Pressable>
-          ))}
+              </Pressable>
+            );
+          })}
         </View>
 
         <View style={styles.progressBarCard}>
@@ -529,18 +539,22 @@ export default function TeacherAttendanceMarkingScreen() {
             <Text style={styles.progressText}>
               Marked: {markedTotal} / {students.length}
             </Text>
-            <Text style={styles.progressPct}>{progressPct}%</Text>
+            <View style={styles.progressPctBadge}>
+              <Text style={styles.progressPct}>{progressPct}%</Text>
+            </View>
           </View>
           <View style={styles.progressTrack}>
-            <View
+            <LinearGradient
+              colors={[PINK, PURPLE]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
               style={[styles.progressFill, { width: `${progressPct}%` }]}
             />
           </View>
         </View>
 
-        {/* Search & Filter Strip */}
         <View style={styles.searchBox}>
-          <Ionicons name="search" size={16} color={MUTED} />
+          <Ionicons name="search" size={16} color={PINK_DARK} />
           <TextInput
             value={query}
             onChangeText={setQuery}
@@ -601,19 +615,19 @@ export default function TeacherAttendanceMarkingScreen() {
               setRefreshing(true);
               void load(false);
             }}
-            tintColor={PURPLE}
+            tintColor={PINK}
           />
         }
       >
         {loading ? (
           <View style={styles.loader}>
-            <ActivityIndicator size="large" color={PURPLE} />
+            <ActivityIndicator size="large" color={PINK} />
             <Text style={styles.emptyText}>Loading enrolled students…</Text>
           </View>
         ) : filteredStudents.length === 0 ? (
           <View style={styles.empty}>
             <View style={styles.emptyIconCircle}>
-              <Ionicons name="people" size={28} color={PURPLE} />
+              <Ionicons name="people" size={28} color={PINK_DARK} />
             </View>
             <Text style={styles.emptyTitle}>
               {students.length === 0
@@ -637,7 +651,7 @@ export default function TeacherAttendanceMarkingScreen() {
                 style={[
                   styles.studentCard,
                   activeOpt && {
-                    borderColor: activeOpt.color,
+                    borderColor: `${activeOpt.ink}38`,
                     borderLeftWidth: 4,
                     borderLeftColor: activeOpt.ink,
                   },
@@ -681,6 +695,7 @@ export default function TeacherAttendanceMarkingScreen() {
                   </View>
                 </View>
 
+                {/* Circular P / A / H Buttons */}
                 <View style={styles.optionsRow}>
                   {OPTIONS.map((o) => {
                     const active = selected === o.code;
@@ -691,19 +706,31 @@ export default function TeacherAttendanceMarkingScreen() {
                         accessibilityRole="button"
                         accessibilityLabel={`${s.full_name}: ${o.label}`}
                         onPress={() => choose(s.id, o.code)}
-                        style={[
-                          styles.option,
-                          active && {
-                            backgroundColor: o.color,
-                            borderColor: o.ink,
-                            borderWidth: 1.5,
-                          },
+                        style={({ pressed }) => [
+                          styles.optionCircle,
+                          active
+                            ? {
+                                backgroundColor: o.ink,
+                                borderColor: o.ink,
+                                shadowColor: o.ink,
+                                shadowOpacity: 0.28,
+                                shadowRadius: 6,
+                                shadowOffset: { width: 0, height: 2 },
+                                elevation: 3,
+                              }
+                            : {
+                                backgroundColor: WHITE,
+                                borderColor: "#DDD4F5",
+                              },
+                          pressed && { transform: [{ scale: 0.93 }] },
                         ]}
                       >
                         <Text
                           style={[
-                            styles.optionText,
-                            active && { color: o.ink, fontWeight: "900" },
+                            styles.optionCircleText,
+                            active
+                              ? { color: WHITE, fontWeight: "900" }
+                              : { color: NAVY, fontWeight: "800" },
                           ]}
                         >
                           {o.short}
@@ -744,7 +771,7 @@ export default function TeacherAttendanceMarkingScreen() {
           disabled={saving || loading || !changed}
         >
           <LinearGradient
-            colors={[PURPLE, PURPLE_DARK, PURPLE_BRIGHT]}
+            colors={HEADER_GRADIENT}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={styles.saveButtonGradient}
@@ -798,15 +825,15 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 13,
-    backgroundColor: "rgba(255,255,255,0.16)",
+    backgroundColor: "rgba(255,255,255,0.18)",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.24)",
+    borderColor: "rgba(255,255,255,0.28)",
     alignItems: "center",
     justifyContent: "center",
   },
   headerText: { flex: 1, minWidth: 0 },
   eyebrow: {
-    color: "#E2D5FF",
+    color: "#FFE0EC",
     fontSize: 9,
     fontWeight: "900",
     letterSpacing: 1.4,
@@ -818,7 +845,7 @@ const styles = StyleSheet.create({
     letterSpacing: -0.4,
     marginTop: 2,
   },
-  submeta: { color: "#ECE4FF", fontSize: 11.5, marginTop: 3 },
+  submeta: { color: "#F7E6FF", fontSize: 11.5, marginTop: 3 },
 
   topSummaryWrap: {
     paddingHorizontal: 14,
@@ -832,12 +859,14 @@ const styles = StyleSheet.create({
   statCard: {
     flex: 1,
     minWidth: 0,
-    borderRadius: 17,
+    borderRadius: 18,
     minHeight: 62,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 4,
     paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: "rgba(97, 28, 208, 0.08)",
   },
   statTopRow: {
     flexDirection: "row",
@@ -849,29 +878,40 @@ const styles = StyleSheet.create({
 
   progressBarCard: {
     backgroundColor: WHITE,
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
+    borderRadius: 16,
+    paddingHorizontal: 13,
+    paddingVertical: 10,
     borderWidth: 1,
     borderColor: BORDER,
+    shadowColor: PINK_DARK,
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 1,
   },
   progressLabels: {
     flexDirection: "row",
+    alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 6,
+    marginBottom: 7,
   },
-  progressText: { color: NAVY, fontSize: 11.5, fontWeight: "800" },
-  progressPct: { color: PURPLE, fontSize: 11.5, fontWeight: "900" },
+  progressText: { color: NAVY, fontSize: 12, fontWeight: "800" },
+  progressPctBadge: {
+    backgroundColor: PINK_SOFT,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 8,
+  },
+  progressPct: { color: PINK_DARK, fontSize: 11, fontWeight: "900" },
   progressTrack: {
-    height: 6,
-    borderRadius: 4,
-    backgroundColor: "#EFEAFD",
+    height: 7,
+    borderRadius: 5,
+    backgroundColor: "#F1ECFF",
     overflow: "hidden",
   },
   progressFill: {
     height: "100%",
-    borderRadius: 4,
-    backgroundColor: PURPLE,
+    borderRadius: 5,
   },
 
   searchBox: {
@@ -879,11 +919,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 8,
     backgroundColor: WHITE,
-    borderRadius: 14,
+    borderRadius: 15,
     borderWidth: 1,
     borderColor: BORDER,
     paddingHorizontal: 12,
-    height: 42,
+    height: 43,
   },
   searchInput: {
     flex: 1,
@@ -898,15 +938,15 @@ const styles = StyleSheet.create({
   },
   filterPill: {
     backgroundColor: WHITE,
-    borderRadius: 11,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: BORDER,
-    paddingHorizontal: 11,
-    paddingVertical: 6.5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
   },
   filterPillActive: {
-    backgroundColor: PURPLE,
-    borderColor: PURPLE,
+    backgroundColor: PINK,
+    borderColor: PINK,
   },
   filterPillText: {
     color: MUTED,
@@ -925,15 +965,15 @@ const styles = StyleSheet.create({
   },
   studentCard: {
     backgroundColor: WHITE,
-    borderRadius: 20,
+    borderRadius: 21,
     padding: 12,
     borderWidth: 1,
     borderColor: BORDER,
-    shadowColor: PURPLE_DARK,
-    shadowOpacity: 0.04,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 1,
+    shadowColor: PINK_DARK,
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
@@ -941,14 +981,16 @@ const styles = StyleSheet.create({
   avatar: {
     width: 48,
     height: 48,
-    borderRadius: 15,
+    borderRadius: 16,
     backgroundColor: LAVENDER,
+    borderWidth: 1,
+    borderColor: "#E0D4FF",
     alignItems: "center",
     justifyContent: "center",
     overflow: "hidden",
   },
   avatarImage: { width: "100%", height: "100%" },
-  avatarText: { color: PURPLE, fontSize: 19, fontWeight: "900" },
+  avatarText: { color: PURPLE, fontSize: 18, fontWeight: "900" },
   studentInfo: { flex: 1, minWidth: 65 },
   studentName: { color: NAVY, fontSize: 15, fontWeight: "900" },
   metaLine: {
@@ -958,12 +1000,12 @@ const styles = StyleSheet.create({
     marginTop: 5,
   },
   rollPill: {
-    backgroundColor: BG,
-    paddingHorizontal: 7,
+    backgroundColor: PINK_SOFT,
+    paddingHorizontal: 7.5,
     paddingVertical: 2.5,
-    borderRadius: 6,
+    borderRadius: 7,
   },
-  roll: { color: MUTED, fontSize: 11, fontWeight: "700" },
+  roll: { color: PINK_DARK, fontSize: 10.5, fontWeight: "800" },
   currentStatus: {
     color: MUTED,
     fontSize: 11,
@@ -973,21 +1015,26 @@ const styles = StyleSheet.create({
   optionsRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
-    backgroundColor: BG,
-    padding: 4,
-    borderRadius: 13,
+    gap: 7,
+    backgroundColor: "#F8F5FF",
+    borderWidth: 1,
+    borderColor: "#ECE4FF",
+    paddingHorizontal: 7,
+    paddingVertical: 5,
+    borderRadius: 999,
   },
-  option: {
-    width: 35,
-    height: 39,
-    borderRadius: 10,
+  optionCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 1,
-    borderColor: "transparent",
+    borderWidth: 1.5,
   },
-  optionText: { color: MUTED, fontSize: 13, fontWeight: "800" },
+  optionCircleText: {
+    fontSize: 13.5,
+    letterSpacing: 0.2,
+  },
 
   empty: {
     backgroundColor: WHITE,
@@ -1001,7 +1048,7 @@ const styles = StyleSheet.create({
     width: 58,
     height: 58,
     borderRadius: 20,
-    backgroundColor: LAVENDER,
+    backgroundColor: PINK_SOFT,
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 10,
@@ -1028,7 +1075,7 @@ const styles = StyleSheet.create({
   },
   markAll: {
     borderWidth: 1.5,
-    borderColor: "#D8CCFF",
+    borderColor: "#DECFFF",
     backgroundColor: LAVENDER,
     borderRadius: 15,
     paddingHorizontal: 13,

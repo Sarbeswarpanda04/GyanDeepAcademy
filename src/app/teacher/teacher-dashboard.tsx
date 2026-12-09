@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Animated,
+  Easing,
   Image,
   Linking,
   Modal,
@@ -16,11 +18,11 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { Feather, Ionicons } from "@expo/vector-icons";
+import { Feather, FontAwesome5, Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import * as Notifications from "expo-notifications";
 import { LinearGradient } from "expo-linear-gradient";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import AppLoadingScreen from "../../components/AppLoadingScreen";
 import { supabase } from "../../lib/supabase";
@@ -56,8 +58,46 @@ type Institute = {
   slogan?: string | null;
 };
 
+type SocialLinkItem = {
+  id: string;
+  platform: string;
+  url: string;
+  is_active: boolean;
+};
+
+type BatchAttendanceSummary = {
+  id: string;
+  name: string;
+  present: number;
+  total: number;
+};
+
+type AttendanceRow = Record<string, unknown>;
+
+type BatchAttendanceState = {
+  topBatches: BatchAttendanceSummary[];
+  totalPresent: number;
+  totalTracked: number;
+};
+
+type TodayScheduleItem = {
+  id: string;
+  subject: string;
+  classBatch: string;
+  time: string;
+};
+
+type SelfStatusType = "present" | "absent" | "holiday" | "not_marked";
+
+type TeacherSelfSummary = {
+  monthSalary: number;
+  monthPresentDays: number;
+  todayStatus: SelfStatusType;
+};
+
 type ModuleItem = {
   title: string;
+  label?: string;
   icon: keyof typeof Ionicons.glyphMap;
   color: string;
   bgTint: string;
@@ -84,6 +124,12 @@ const MODULES: ModuleItem[] = [
     icon: "time",
     color: "#7C3AED",
     bgTint: "#F1EAFF",
+  },
+  {
+    title: "Chat",
+    icon: "chatbubble",
+    color: "#00901d",
+    bgTint: "#E4F7E8",
   },
   {
     title: "My Salary",
@@ -119,6 +165,7 @@ const MODULES: ModuleItem[] = [
   },
   {
     title: "My Attendance",
+    label: "Self Attend.",
     icon: "calendar",
     color: "#9333EA",
     bgTint: "#F4E8FF",
@@ -131,6 +178,7 @@ const MODULES: ModuleItem[] = [
   },
   {
     title: "WhatsApp Groups",
+    label: "Groups",
     icon: "logo-whatsapp",
     color: "#16A34A",
     bgTint: "#E7F8ED",
@@ -138,6 +186,273 @@ const MODULES: ModuleItem[] = [
 ];
 
 type Tab = "Home" | "Students" | "Attendance" | "Timetable" | "Profile";
+
+function getLocalDateString(now = new Date()): string {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function normalizeDateKey(val: unknown): string {
+  if (!val) return "";
+  return String(val).slice(0, 10);
+}
+
+function isPresentStatus(val: unknown): boolean {
+  const s = String(val ?? "")
+    .trim()
+    .toLowerCase();
+  return s === "present" || s === "late" || s === "p" || s === "half_day";
+}
+
+function parseSelfStatus(val: unknown): SelfStatusType {
+  const s = String(val ?? "")
+    .trim()
+    .toLowerCase();
+  if (s === "present" || s === "late" || s === "p" || s === "half_day") {
+    return "present";
+  }
+  if (s === "absent" || s === "a") return "absent";
+  if (s === "holiday" || s === "h" || s === "leave") return "holiday";
+  return "not_marked";
+}
+
+function formatRupeesCompact(value: number): string {
+  return `₹${Math.round(Math.max(0, value)).toLocaleString("en-IN")}`;
+}
+
+function formatShortTime(raw?: string | null): string {
+  if (!raw) return "--:--";
+  const cleaned = raw.trim();
+  const match = /^(\d{1,2}):(\d{2})/.exec(cleaned);
+  if (!match) return cleaned.slice(0, 8);
+  let hour = Number(match[1]);
+  const minute = match[2];
+  const suffix = hour >= 12 ? "PM" : "AM";
+  hour = hour % 12 || 12;
+  return `${hour}:${minute} ${suffix}`;
+}
+
+function matchesTodayWeekday(rawDay: unknown, now = new Date()): boolean {
+  if (rawDay === null || rawDay === undefined || String(rawDay).trim() === "") {
+    return true;
+  }
+  const str = String(rawDay).trim().toLowerCase();
+  const longName = now
+    .toLocaleDateString("en-US", { weekday: "long" })
+    .toLowerCase();
+  const shortName = now
+    .toLocaleDateString("en-US", { weekday: "short" })
+    .toLowerCase();
+  const jsDay = now.getDay(); // 0=Sun..6=Sat
+  const isoDay = jsDay === 0 ? 7 : jsDay; // 1=Mon..7=Sun
+
+  return (
+    str === longName ||
+    str === shortName ||
+    str.startsWith(shortName) ||
+    str === String(jsDay) ||
+    str === String(isoDay)
+  );
+}
+
+function summarizeTopTwoBatches(
+  batches: { id: string; name: string }[],
+  rows: AttendanceRow[],
+): BatchAttendanceState {
+  const topBatches = batches.slice(0, 2).map((batch) => {
+    const batchRows = rows.filter((row) => {
+      const bId = String(row.batch_id ?? row.batchId ?? "");
+      return bId === batch.id;
+    });
+
+    const trackedStudents = new Set<string>();
+    const presentStudents = new Set<string>();
+
+    for (const row of batchRows) {
+      const studentId = String(row.student_id ?? row.studentId ?? "");
+      if (!studentId) continue;
+      trackedStudents.add(studentId);
+      if (isPresentStatus(row.status ?? row.attendance_status)) {
+        presentStudents.add(studentId);
+      }
+    }
+
+    return {
+      id: batch.id,
+      name: batch.name,
+      present: presentStudents.size,
+      total: trackedStudents.size,
+    };
+  });
+
+  // Fallback if attendance rows exist for today without batch_id set
+  const unassignedRows = rows.filter(
+    (row) => !String(row.batch_id ?? row.batchId ?? ""),
+  );
+  let extraPresent = 0;
+  let extraTracked = 0;
+  if (unassignedRows.length > 0 && topBatches.length === 0) {
+    const tracked = new Set<string>();
+    const present = new Set<string>();
+    for (const row of unassignedRows) {
+      const sId = String(row.student_id ?? row.studentId ?? "");
+      if (!sId) continue;
+      tracked.add(sId);
+      if (isPresentStatus(row.status ?? row.attendance_status)) {
+        present.add(sId);
+      }
+    }
+    extraPresent = present.size;
+    extraTracked = tracked.size;
+  }
+
+  return {
+    topBatches,
+    totalPresent:
+      topBatches.reduce((sum, b) => sum + b.present, 0) + extraPresent,
+    totalTracked:
+      topBatches.reduce((sum, b) => sum + b.total, 0) + extraTracked,
+  };
+}
+
+function buildTodaySchedule(
+  rawEntries: Record<string, unknown>[],
+  activeBatches: { id: string; name: string }[],
+  activeClasses: { id: string; name: string }[],
+): TodayScheduleItem[] {
+  const items: TodayScheduleItem[] = rawEntries.slice(0, 6).map((entry, idx) => {
+    const fallbackBatch =
+      activeBatches[idx % Math.max(activeBatches.length, 1)]?.name ?? "Batch";
+    const fallbackClass =
+      activeClasses[idx % Math.max(activeClasses.length, 1)]?.name ?? "";
+
+    const subjectName = String(
+      entry.subject_name ?? entry.subject ?? entry.title ?? "",
+    ).trim();
+    const className = String(entry.class_name ?? "").trim();
+    const batchName = String(entry.batch_name ?? "").trim();
+    const startTime = (entry.start_time ?? entry.startTime ?? null) as
+      | string
+      | null;
+    const endTime = (entry.end_time ?? entry.endTime ?? null) as
+      | string
+      | null;
+
+    const classBatchLabel =
+      className && batchName
+        ? `${className} · ${batchName}`
+        : batchName ||
+          className ||
+          `${fallbackClass}${fallbackClass ? " · " : ""}${fallbackBatch}`;
+
+    const timeLabel = startTime
+      ? endTime
+        ? `${formatShortTime(startTime)}-${formatShortTime(endTime)}`
+        : formatShortTime(startTime)
+      : "Scheduled";
+
+    return {
+      id: String(entry.id ?? `slot-${idx}`),
+      subject: subjectName || "Class Session",
+      classBatch: classBatchLabel,
+      time: timeLabel,
+    };
+  });
+
+  const minBatches = Math.min(2, activeBatches.length);
+  for (let i = 0; i < minBatches && items.length < 6; i += 1) {
+    const b = activeBatches[i];
+    if (!items.some((it) => it.classBatch.includes(b.name))) {
+      items.push({
+        id: `batch-slot-${b.id}`,
+        subject: "Session",
+        classBatch: b.name,
+        time: "Batch",
+      });
+    }
+  }
+
+  for (let i = 0; i < activeClasses.length && items.length < 6; i += 1) {
+    const c = activeClasses[i];
+    if (!items.some((it) => it.classBatch.includes(c.name))) {
+      items.push({
+        id: `class-slot-${c.id}`,
+        subject: "Period",
+        classBatch: c.name,
+        time: "Class",
+      });
+    }
+  }
+
+  return items.slice(0, 6);
+}
+
+function normalizeExternalUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  const candidate = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function getSocialStyle(platform: string) {
+  switch (platform.trim().toLowerCase()) {
+    case "youtube":
+      return { color: "#DC2626", bg: "#FEE2E2" };
+    case "instagram":
+      return { color: "#D946EF", bg: "#FAE8FF" };
+    case "whatsapp_channel":
+    case "whatsapp":
+      return { color: "#16A34A", bg: "#DCFCE7" };
+    case "telegram":
+      return { color: "#0284C7", bg: "#E0F2FE" };
+    case "facebook":
+      return { color: "#2563EB", bg: "#DBEAFE" };
+    case "x":
+    case "twitter":
+      return { color: NAVY, bg: "#F3F4F6" };
+    default:
+      return { color: PINK_DARK, bg: PINK_SOFT };
+  }
+}
+
+function SocialFooterIcon({
+  platform,
+  color,
+}: {
+  platform: string;
+  color: string;
+}) {
+  switch (platform.trim().toLowerCase()) {
+    case "youtube":
+      return <FontAwesome5 name="youtube" size={17} color={color} />;
+    case "instagram":
+      return <FontAwesome5 name="instagram" size={17} color={color} />;
+    case "whatsapp_channel":
+    case "whatsapp":
+      return <FontAwesome5 name="whatsapp" size={17} color={color} />;
+    case "telegram":
+      return <FontAwesome5 name="telegram" size={17} color={color} />;
+    case "facebook":
+      return <FontAwesome5 name="facebook" size={17} color={color} />;
+    case "x":
+    case "twitter":
+      return <FontAwesome5 name="twitter" size={16} color={color} />;
+    default:
+      return <Feather name="globe" size={16} color={color} />;
+  }
+}
 
 async function resolveStoredImage(
   value: string | null,
@@ -205,8 +520,13 @@ async function resolveStoredImage(
     return data.signedUrl;
   }
 
+  const { data: pubData } = supabase.storage.from(bucket).getPublicUrl(objectPath);
+  if (pubData?.publicUrl) {
+    return pubData.publicUrl;
+  }
+
   console.warn(
-    `[teacher-dashboard] Signed URL failed for ${bucket}/${objectPath}:`,
+    `[teacher-dashboard] Storage URL failed for ${bucket}/${objectPath}:`,
     error?.message ?? "No signed URL returned",
   );
 
@@ -231,7 +551,10 @@ async function findInstituteLogo(
     if (error) throw error;
 
     const logo = (data ?? []).find(
-      (item) => item.id && /^logo[-_.]/i.test(item.name),
+      (item) =>
+        item.id &&
+        /\.(png|jpg|jpeg|webp)$/i.test(item.name) &&
+        /logo|brand|institute/i.test(item.name),
     );
 
     if (!logo) return null;
@@ -267,6 +590,18 @@ export default function TeacherDashboard() {
 
   const [teacher, setTeacher] = useState<Teacher | null>(null);
   const [institute, setInstitute] = useState<Institute | null>(null);
+  const [socialLinks, setSocialLinks] = useState<SocialLinkItem[]>([]);
+  const [batchAttendance, setBatchAttendance] = useState<BatchAttendanceState>({
+    topBatches: [],
+    totalPresent: 0,
+    totalTracked: 0,
+  });
+  const [todaySchedule, setTodaySchedule] = useState<TodayScheduleItem[]>([]);
+  const [selfSummary, setSelfSummary] = useState<TeacherSelfSummary>({
+    monthSalary: 0,
+    monthPresentDays: 0,
+    todayStatus: "not_marked",
+  });
   const [teacherPhoto, setTeacherPhoto] = useState<string | null>(null);
   const [photoModalVisible, setPhotoModalVisible] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
@@ -280,6 +615,38 @@ export default function TeacherDashboard() {
     useState(false);
   const [notificationBusy, setNotificationBusy] = useState(false);
   const [activeTab, setActiveTab] = useState<Tab>("Home");
+
+  const hasLoadedOnceRef = useRef(false);
+  const cardAnim = useRef(new Animated.Value(0)).current;
+  const statusPulse = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    Animated.timing(cardAnim, {
+      toValue: 1,
+      duration: 420,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(statusPulse, {
+          toValue: 1.04,
+          duration: 1100,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(statusPulse, {
+          toValue: 1,
+          duration: 1100,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [cardAnim, statusPulse]);
 
   const ensureTeacherNotifications = useCallback(async (instituteId: string) => {
     setNotificationBusy(true);
@@ -330,147 +697,371 @@ export default function TeacherDashboard() {
     }
   }, []);
 
-  const loadDashboard = useCallback(async () => {
-    setErrorMessage("");
-
-    try {
-      const {
-        data: { user },
-        error: authError,
-      } = await supabase.auth.getUser();
-
-      if (authError || !user) {
-        router.replace("/teacher/teacher-login" as never);
-        return;
+  const loadDashboard = useCallback(
+    async (showFullScreenLoader = false) => {
+      if (showFullScreenLoader && !hasLoadedOnceRef.current) {
+        setLoading(true);
       }
+      setErrorMessage("");
 
-      const { data: member, error: memberError } = await supabase
-        .from("institute_team_members")
-        .select(
-          "id,user_id,institute_id,full_name,phone,role,permissions,is_active,staff_id",
-        )
-        .eq("user_id", user.id)
-        .eq("role", "teacher")
-        .eq("is_active", true)
-        .maybeSingle();
+      try {
+        const {
+          data: { user },
+          error: authError,
+        } = await supabase.auth.getUser();
 
-      if (memberError) throw memberError;
+        if (authError || !user) {
+          router.replace("/teacher/teacher-login" as never);
+          return;
+        }
 
-      if (!member) {
-        setTeacher(null);
+        const { data: member, error: memberError } = await supabase
+          .from("institute_team_members")
+          .select(
+            "id,user_id,institute_id,full_name,phone,role,permissions,is_active,staff_id",
+          )
+          .eq("user_id", user.id)
+          .eq("role", "teacher")
+          .eq("is_active", true)
+          .maybeSingle();
+
+        if (memberError) throw memberError;
+
+        if (!member) {
+          setTeacher(null);
+          setSocialLinks([]);
+          setBatchAttendance({
+            topBatches: [],
+            totalPresent: 0,
+            totalTracked: 0,
+          });
+          setTodaySchedule([]);
+          setErrorMessage(
+            "No active teacher profile is linked to this login. Please contact your institute owner.",
+          );
+          return;
+        }
+
+        const notificationsReady = await ensureTeacherNotifications(
+          member.institute_id,
+        );
+        if (!notificationsReady) {
+          setTeacher(null);
+          return;
+        }
+
+        const now = new Date();
+        const todayIso = getLocalDateString(now);
+        const monthStartIso = getLocalDateString(
+          new Date(now.getFullYear(), now.getMonth(), 1),
+        );
+        const nextMonthStartIso = getLocalDateString(
+          new Date(now.getFullYear(), now.getMonth() + 1, 1),
+        );
+
+        const staffFilterId = member.staff_id || member.id;
+
+        const [
+          instituteResponse,
+          staffResponse,
+          timetableResponse,
+          dobResponse,
+          socialResponse,
+          activeBatchesResponse,
+          activeClassesResponse,
+          attendanceResponse,
+          salaryResponse,
+          staffAttendanceResponse,
+        ] = await Promise.all([
+          supabase
+            .from("institutes")
+            .select("id,name,logo_url,slogan")
+            .eq("id", member.institute_id)
+            .maybeSingle(),
+          supabase
+            .from("institute_staff")
+            .select("*")
+            .eq("institute_id", member.institute_id)
+            .or(`id.eq.${staffFilterId},user_id.eq.${user.id}`)
+            .limit(1)
+            .maybeSingle(),
+          supabase
+            .from("institute_timetable_entries")
+            .select("*")
+            .eq("institute_id", member.institute_id)
+            .limit(30),
+          supabase
+            .from("institute_students")
+            .select("date_of_birth,class_id")
+            .eq("institute_id", member.institute_id)
+            .eq("status", "active")
+            .not("date_of_birth", "is", null),
+          supabase
+            .from("institute_social_links")
+            .select("id,platform,url,is_active")
+            .eq("institute_id", member.institute_id)
+            .eq("is_active", true)
+            .order("sort_order", { ascending: true }),
+          supabase
+            .from("institute_batches")
+            .select("id,name")
+            .eq("institute_id", member.institute_id)
+            .eq("is_active", true)
+            .limit(6),
+          supabase
+            .from("institute_classes")
+            .select("id,name")
+            .eq("institute_id", member.institute_id)
+            .limit(6),
+          supabase
+            .from("institute_attendance_records")
+            .select("*")
+            .eq("institute_id", member.institute_id)
+            .eq("attendance_date", todayIso),
+          supabase
+            .from("institute_staff_salary_payments")
+            .select("*")
+            .eq("institute_id", member.institute_id)
+            .limit(30),
+          supabase
+            .from("institute_staff_attendance")
+            .select("*")
+            .eq("institute_id", member.institute_id)
+            .limit(90),
+        ]);
+
+        if (instituteResponse.error) {
+          console.error("[dashboard] institute:", instituteResponse.error);
+        }
+        if (staffResponse.error) {
+          console.error("[dashboard] staff:", staffResponse.error);
+        }
+        if (timetableResponse.error) {
+          console.error("[dashboard] timetable:", timetableResponse.error);
+        }
+        if (attendanceResponse.error) {
+          console.error("[dashboard] attendance:", attendanceResponse.error);
+        }
+        if (salaryResponse.error) {
+          console.error("[dashboard] salary:", salaryResponse.error);
+        }
+        if (staffAttendanceResponse.error) {
+          console.error(
+            "[dashboard] staff_attendance:",
+            staffAttendanceResponse.error,
+          );
+        }
+
+        const instituteData = (instituteResponse.data ?? null) as Institute | null;
+        const staffRecord = (staffResponse.data ?? null) as Record<
+          string,
+          unknown
+        > | null;
+        const resolvedStaffId = String(
+          member.staff_id || staffRecord?.id || "",
+        );
+
+        const allTimetableRows =
+          (timetableResponse.data as Record<string, unknown>[]) ?? [];
+
+        const teacherTimetableRows = resolvedStaffId
+          ? allTimetableRows.filter((row) => {
+              const tId = String(
+                row.staff_id ?? row.teacher_id ?? row.user_id ?? "",
+              );
+              return !tId || tId === resolvedStaffId || tId === user.id;
+            })
+          : allTimetableRows;
+
+        const todayTimetable = teacherTimetableRows.filter((row) =>
+          matchesTodayWeekday(
+            row.day_of_week ?? row.weekday ?? row.day,
+            now,
+          ),
+        );
+
+        const myClassIds = new Set<string>(
+          teacherTimetableRows
+            .map((row) => String(row.class_id ?? row.classId ?? ""))
+            .filter(Boolean),
+        );
+
+        const todayMonth = now.getMonth() + 1;
+        const todayDay = now.getDate();
+        let todayBdayCount = 0;
+
+        for (const row of dobResponse.data ?? []) {
+          if (
+            myClassIds.size > 0 &&
+            (!row.class_id || !myClassIds.has(String(row.class_id)))
+          ) {
+            continue;
+          }
+          const [, m, d] = String(row.date_of_birth).split("-").map(Number);
+          if (m === todayMonth && d === todayDay) {
+            todayBdayCount += 1;
+          }
+        }
+
+        const activeBatchRows = (activeBatchesResponse.data ?? []) as {
+          id: string;
+          name: string;
+        }[];
+        const activeClassRows = (activeClassesResponse.data ?? []) as {
+          id: string;
+          name: string;
+        }[];
+
+        const rawPhotoPath = String(
+          staffRecord?.photo_path ??
+            staffRecord?.avatar_url ??
+            staffRecord?.photo_url ??
+            "",
+        ).trim();
+
+        const [logoUrl, photoUrl] = await Promise.all([
+          findInstituteLogo(
+            member.institute_id,
+            instituteData?.logo_url ?? null,
+          ),
+          resolveStoredImage(rawPhotoPath || null, "staff-photos"),
+        ]);
+
+        const validSocialLinks = (
+          (socialResponse.data ?? []) as SocialLinkItem[]
+        ).filter((item) => item.is_active && normalizeExternalUrl(item.url));
+
+        const summary = summarizeTopTwoBatches(
+          activeBatchRows.slice(0, 2),
+          (attendanceResponse.data ?? []) as AttendanceRow[],
+        );
+
+        const scheduleItems = buildTodaySchedule(
+          todayTimetable.length > 0 ? todayTimetable : teacherTimetableRows,
+          activeBatchRows,
+          activeClassRows,
+        );
+
+        // Salary: filter to teacher if staff_id/teacher_id present, and match current month if date/month present
+        const allSalaryRows =
+          (salaryResponse.data as Record<string, unknown>[]) ?? [];
+        const teacherSalaryRows = allSalaryRows.filter((r) => {
+          const idVal = String(r.staff_id ?? r.teacher_id ?? "");
+          return !idVal || !resolvedStaffId || idVal === resolvedStaffId;
+        });
+        const monthSalaryRows = teacherSalaryRows.filter((r) => {
+          const dKey = normalizeDateKey(
+            r.payment_date ?? r.paid_date ?? r.payment_month ?? r.created_at,
+          );
+          if (!dKey) return true;
+          return dKey >= monthStartIso && dKey < nextMonthStartIso;
+        });
+
+        const paidSum = (
+          monthSalaryRows.length > 0 ? monthSalaryRows : teacherSalaryRows
+        ).reduce((acc, r) => {
+          const rawAmt =
+            r.paid_amount ?? r.net_amount ?? r.salary_amount ?? r.amount ?? 0;
+          const val = Number(rawAmt);
+          return acc + (Number.isFinite(val) ? Math.max(0, val) : 0);
+        }, 0);
+
+        const baseSalary = Number(
+          staffRecord?.monthly_salary ??
+            staffRecord?.salary ??
+            staffRecord?.base_salary ??
+            0,
+        );
+        const monthSalaryValue =
+          paidSum > 0
+            ? paidSum
+            : Number.isFinite(baseSalary)
+              ? Math.max(0, baseSalary)
+              : 0;
+
+        // Teacher self attendance: match staff/user and current month
+        const allStaffAttRows =
+          (staffAttendanceResponse.data as Record<string, unknown>[]) ?? [];
+        const myStaffAttRows = allStaffAttRows.filter((r) => {
+          const idVal = String(r.staff_id ?? r.teacher_id ?? r.user_id ?? "");
+          return (
+            !idVal ||
+            !resolvedStaffId ||
+            idVal === resolvedStaffId ||
+            idVal === user.id
+          );
+        });
+
+        const monthStaffAttRows = myStaffAttRows.filter((r) => {
+          const dKey = normalizeDateKey(
+            r.attendance_date ?? r.date ?? r.created_at,
+          );
+          if (!dKey) return true;
+          return dKey >= monthStartIso && dKey < nextMonthStartIso;
+        });
+
+        const monthPresentDays = monthStaffAttRows.filter((r) =>
+          isPresentStatus(r.status ?? r.attendance_status),
+        ).length;
+
+        const todayAttRow = myStaffAttRows.find(
+          (r) =>
+            normalizeDateKey(r.attendance_date ?? r.date) === todayIso,
+        );
+
+        const todayStatus: SelfStatusType = todayAttRow
+          ? parseSelfStatus(
+              todayAttRow.status ?? todayAttRow.attendance_status,
+            )
+          : "not_marked";
+
+        setTeacher({
+          ...(member as Teacher),
+          staff_id: resolvedStaffId || member.staff_id,
+        });
+        setInstitute(instituteData);
+        setSocialLinks(validSocialLinks);
+        setBatchAttendance(summary);
+        setTodaySchedule(scheduleItems);
+        setSelfSummary({
+          monthSalary: monthSalaryValue,
+          monthPresentDays,
+          todayStatus,
+        });
+        setInstituteLogo(logoUrl);
+        setTeacherPhoto(photoUrl);
+        setTodayBirthdays(todayBdayCount);
+        hasLoadedOnceRef.current = true;
+      } catch (error) {
+        console.error("[teacher-dashboard] Load failed:", error);
         setErrorMessage(
-          "No active teacher profile is linked to this login. Please contact your institute owner.",
+          error instanceof Error
+            ? error.message
+            : "Unable to load the dashboard.",
         );
-        return;
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
       }
+    },
+    [ensureTeacherNotifications],
+  );
 
-      const notificationsReady = await ensureTeacherNotifications(
-        member.institute_id,
-      );
-      if (!notificationsReady) {
-        setTeacher(null);
-        return;
-      }
+  useFocusEffect(
+    useCallback(() => {
+      void loadDashboard(!hasLoadedOnceRef.current);
+    }, [loadDashboard]),
+  );
 
-      const [
-        instituteResponse,
-        photoResponse,
-        timetableResponse,
-        dobResponse,
-      ] = await Promise.all([
-        supabase
-          .from("institutes")
-          .select("id,name,logo_url,slogan")
-          .eq("id", member.institute_id)
-          .maybeSingle(),
-        member.staff_id
-          ? supabase
-              .from("institute_staff")
-              .select("photo_path")
-              .eq("id", member.staff_id)
-              .eq("institute_id", member.institute_id)
-              .maybeSingle()
-          : Promise.resolve({ data: null, error: null }),
-        member.staff_id
-          ? supabase
-              .from("institute_timetable_entries")
-              .select("class_id")
-              .eq("institute_id", member.institute_id)
-              .eq("staff_id", member.staff_id)
-          : Promise.resolve({ data: [], error: null }),
-        supabase
-          .from("institute_students")
-          .select("date_of_birth,class_id")
-          .eq("institute_id", member.institute_id)
-          .eq("status", "active")
-          .not("date_of_birth", "is", null),
-      ]);
-
-      if (instituteResponse.error) throw instituteResponse.error;
-
-      if (photoResponse.error) {
-        console.warn(
-          "[teacher-dashboard] Could not load teacher photo:",
-          photoResponse.error.message,
-        );
-      }
-
-      const instituteData = (instituteResponse.data ?? null) as Institute | null;
-      const photoPath =
-        (photoResponse.data as { photo_path?: string | null } | null)
-          ?.photo_path ?? null;
-
-      // Count today's birthdays for the badge on the Birthdays tile
-      const myClassIds = new Set<string>(
-        ((timetableResponse.data as { class_id: string | null }[]) ?? [])
-          .map((row) => row.class_id)
-          .filter((id): id is string => Boolean(id)),
-      );
-
-      const now = new Date();
-      const todayMonth = now.getMonth() + 1;
-      const todayDay = now.getDate();
-      let todayBdayCount = 0;
-
-      for (const row of dobResponse.data ?? []) {
-        if (
-          myClassIds.size > 0 &&
-          (!row.class_id || !myClassIds.has(row.class_id))
-        ) {
-          continue;
-        }
-        const [, m, d] = String(row.date_of_birth).split("-").map(Number);
-        if (m === todayMonth && d === todayDay) {
-          todayBdayCount += 1;
-        }
-      }
-
-      const [logoUrl, photoUrl] = await Promise.all([
-        findInstituteLogo(member.institute_id, instituteData?.logo_url ?? null),
-        resolveStoredImage(photoPath, "staff-photos"),
-      ]);
-
-      setTeacher(member as Teacher);
-      setInstitute(instituteData);
-      setInstituteLogo(logoUrl);
-      setTeacherPhoto(photoUrl);
-      setTodayBirthdays(todayBdayCount);
-    } catch (error) {
-      console.error("[teacher-dashboard] Load failed:", error);
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Unable to load the dashboard.",
-      );
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
+  const openSocialUrl = async (rawUrl: string) => {
+    const target = normalizeExternalUrl(rawUrl);
+    if (!target) return;
+    try {
+      await Linking.openURL(target);
+    } catch {
+      Alert.alert("Unable to open link", "Could not open this social link.");
     }
-  }, [ensureTeacherNotifications]);
-
-  useEffect(() => {
-    void loadDashboard();
-  }, [loadDashboard]);
+  };
 
   const changeTeacherPhoto = async () => {
     if (!teacher?.staff_id) {
@@ -685,6 +1276,11 @@ export default function TeacherDashboard() {
       return;
     }
 
+    if (item.title === "Chat") {
+      router.push("/teacher/chat" as never);
+      return;
+    }
+
     if (item.title === "Exams") {
       router.push("/teacher/exams" as never);
       return;
@@ -749,8 +1345,7 @@ export default function TeacherDashboard() {
             if (notificationNeedsSettings) {
               void Linking.openSettings();
             } else {
-              setLoading(true);
-              void loadDashboard();
+              void loadDashboard(true);
             }
           }}
           disabled={notificationBusy}
@@ -775,7 +1370,7 @@ export default function TeacherDashboard() {
         </TouchableOpacity>
         <Text style={styles.notificationGateFootnote}>
           {notificationNeedsSettings
-            ? "Notifications are disabled in Android settings. Enable them for GyanDeep Academy, then return to the app."
+            ? `Notifications are disabled in Android settings. Enable them for ${institute?.name?.trim() || "your institute"}, then return to the app.`
             : "Your dashboard will open after notification permission is granted."}
         </Text>
       </View>
@@ -792,10 +1387,7 @@ export default function TeacherDashboard() {
         </Text>
         <TouchableOpacity
           style={styles.primaryButton}
-          onPress={() => {
-            setLoading(true);
-            void loadDashboard();
-          }}
+          onPress={() => void loadDashboard(true)}
         >
           <Text style={styles.primaryButtonText}>Try again</Text>
         </TouchableOpacity>
@@ -817,13 +1409,57 @@ export default function TeacherDashboard() {
     month: "long",
   });
 
-  // Responsive grid calculation (3 columns on phones, 4 on wide tablets)
-  const columns = width >= 680 ? 4 : 3;
-  const gridGap = 11;
-  const horizontalPadding = 36; // 18 * 2
-  const cardWidth = Math.floor(
+  const columns = 4;
+  const gridGap = 8;
+  const horizontalPadding = 28;
+  const cardSize = Math.floor(
     (width - horizontalPadding - gridGap * (columns - 1)) / columns,
   );
+
+  const statusMeta = (() => {
+    switch (selfSummary.todayStatus) {
+      case "present":
+        return {
+          label: "Present",
+          icon: "checkmark-circle" as const,
+          color: "#15803D",
+          bg: "#DCFCE7",
+        };
+      case "absent":
+        return {
+          label: "Absent",
+          icon: "close-circle" as const,
+          color: "#DC2626",
+          bg: "#FEE2E2",
+        };
+      case "holiday":
+        return {
+          label: "Holiday",
+          icon: "sparkles" as const,
+          color: "#0284C7",
+          bg: "#E0F2FE",
+        };
+      default:
+        return {
+          label: "Not Marked",
+          icon: "time" as const,
+          color: "#B45309",
+          bg: "#FEF3C7",
+        };
+    }
+  })();
+
+  const cardAnimatedStyle = {
+    opacity: cardAnim,
+    transform: [
+      {
+        translateY: cardAnim.interpolate({
+          inputRange: [0, 1],
+          outputRange: [10, 0],
+        }),
+      },
+    ],
+  };
 
   const renderBottomTab = (tab: Tab, icon: keyof typeof Feather.glyphMap) => {
     const selected = activeTab === tab;
@@ -875,12 +1511,12 @@ export default function TeacherDashboard() {
               refreshing={refreshing}
               onRefresh={() => {
                 setRefreshing(true);
-                void loadDashboard();
+                void loadDashboard(false);
               }}
               tintColor={PINK}
             />
           }
-          contentContainerStyle={{ paddingBottom: 26 }}
+          contentContainerStyle={{ paddingBottom: 34 }}
         >
           <LinearGradient
             colors={HEADER_GRADIENT}
@@ -967,26 +1603,198 @@ export default function TeacherDashboard() {
               <Text style={styles.dateText}>{today}</Text>
             </View>
 
-            <View style={styles.profileCard}>
-              <View style={styles.profileTextWrap}>
-                <Text style={styles.profileName} numberOfLines={1}>
-                  {teacher.full_name}
-                </Text>
-                <Text style={styles.profilePhone}>
-                  {teacher.phone
-                    ? `+91 ${teacher.phone}`
-                    : "Mobile number not added"}
-                </Text>
+            <Animated.View style={[styles.profileCard, cardAnimatedStyle]}>
+              <View style={styles.profileTopRow}>
+                <View style={styles.profileTextWrap}>
+                  <Text style={styles.profileName} numberOfLines={1}>
+                    {teacher.full_name}
+                  </Text>
+                  <Text style={styles.profilePhone}>
+                    {teacher.phone
+                      ? `+91 ${teacher.phone}`
+                      : "Mobile number not added"}
+                  </Text>
+                </View>
+
+                <View style={styles.activeBadge}>
+                  <View style={styles.activeDot} />
+                  <Text style={styles.activeText}>Active</Text>
+                </View>
               </View>
 
-              <View style={styles.activeBadge}>
-                <View style={styles.activeDot} />
-                <Text style={styles.activeText}>Active</Text>
+              <View style={styles.teacherPulseDivider} />
+
+              <View style={styles.teacherPulseRow}>
+                <TouchableOpacity
+                  style={styles.pulseChip}
+                  activeOpacity={0.8}
+                  onPress={() => router.push("/teacher/mysalary" as never)}
+                >
+                  <Ionicons name="wallet" size={14} color="#15803D" />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.pulseMiniLabel}>Salary</Text>
+                    <Text style={styles.pulseSalaryValue} numberOfLines={1}>
+                      {formatRupeesCompact(selfSummary.monthSalary)}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.pulseChip}
+                  activeOpacity={0.8}
+                  onPress={() => router.push("/teacher/myattendance" as never)}
+                >
+                  <Ionicons name="calendar" size={14} color={PURPLE} />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.pulseMiniLabel}>Present</Text>
+                    <Text style={styles.pulseDaysValue} numberOfLines={1}>
+                      {selfSummary.monthPresentDays}d
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+
+                <Animated.View
+                  style={[
+                    styles.pulseStatusPill,
+                    {
+                      backgroundColor: statusMeta.bg,
+                      transform: [{ scale: statusPulse }],
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name={statusMeta.icon}
+                    size={14}
+                    color={statusMeta.color}
+                  />
+                  <Text
+                    style={[styles.pulseStatusText, { color: statusMeta.color }]}
+                    numberOfLines={1}
+                  >
+                    {statusMeta.label}
+                  </Text>
+                </Animated.View>
               </View>
-            </View>
+            </Animated.View>
           </LinearGradient>
 
           <View style={styles.content}>
+            <Animated.View style={[styles.attendanceSection, cardAnimatedStyle]}>
+              <View style={styles.sectionHeading}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.sectionTitle}>Attendance & schedule</Text>
+                  <Text style={styles.sectionSubtitle}>
+                    Present count & today&apos;s classes
+                  </Text>
+                </View>
+
+                <TouchableOpacity
+                  style={styles.attendanceActionPill}
+                  onPress={() => router.push("/teacher/attendance" as never)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.attendanceActionText}>Open</Text>
+                  <Feather name="chevron-right" size={13} color={PURPLE} />
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.attendanceGrid}>
+                <TouchableOpacity
+                  style={styles.presentSummaryCard}
+                  activeOpacity={0.88}
+                  onPress={() => router.push("/teacher/attendance" as never)}
+                >
+                  <View style={styles.attendanceCardHeader}>
+                    <Text style={styles.attendanceEyebrow}>TODAY PRESENT</Text>
+                    <View style={styles.attendanceBadge}>
+                      <Ionicons
+                        name="checkmark-done-circle"
+                        size={13}
+                        color="#16845D"
+                      />
+                    </View>
+                  </View>
+
+                  <View style={styles.presentCenterWrap}>
+                    <View style={styles.attendanceBigRow}>
+                      <Text style={styles.attendanceBigPresent}>
+                        {batchAttendance.totalPresent}
+                      </Text>
+                      <Text style={styles.attendanceBigDenom}>
+                        /{batchAttendance.totalTracked}
+                      </Text>
+                    </View>
+                    <Text style={styles.attendanceSubCaption}>
+                      {batchAttendance.topBatches.length > 0
+                        ? `${batchAttendance.topBatches.length} active batches`
+                        : "No batches"}
+                    </Text>
+                  </View>
+
+                  {batchAttendance.topBatches.length > 0 ? (
+                    <View style={styles.presentMiniList}>
+                      {batchAttendance.topBatches.map((b) => (
+                        <View key={b.id} style={styles.presentMiniRow}>
+                          <Text style={styles.presentMiniName} numberOfLines={1}>
+                            {b.name}
+                          </Text>
+                          <Text style={styles.presentMiniNum}>
+                            {b.present}/{b.total}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.timetableCard}
+                  activeOpacity={0.88}
+                  onPress={() => router.push("/teacher/timetable" as never)}
+                >
+                  <View style={styles.attendanceCardHeader}>
+                    <Text style={styles.attendanceEyebrow}>TODAY TIMETABLE</Text>
+                    <View style={styles.attendanceBadgePurple}>
+                      <Ionicons name="time" size={13} color={PURPLE} />
+                    </View>
+                  </View>
+
+                  {todaySchedule.length === 0 ? (
+                    <Text style={styles.attendanceEmpty}>No classes today</Text>
+                  ) : (
+                    <View style={styles.scheduleList}>
+                      {todaySchedule.map((slot, idx) => (
+                        <React.Fragment key={slot.id}>
+                          {idx > 0 ? (
+                            <View style={styles.scheduleDivider} />
+                          ) : null}
+                          <View style={styles.scheduleRow}>
+                            <View style={{ flex: 1, minWidth: 0 }}>
+                              <Text
+                                style={styles.scheduleSubject}
+                                numberOfLines={1}
+                              >
+                                {slot.subject}
+                              </Text>
+                              <Text
+                                style={styles.scheduleMeta}
+                                numberOfLines={1}
+                              >
+                                {slot.classBatch}
+                              </Text>
+                            </View>
+                            <Text style={styles.scheduleTime} numberOfLines={1}>
+                              {slot.time}
+                            </Text>
+                          </View>
+                        </React.Fragment>
+                      ))}
+                    </View>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </Animated.View>
+
             <View style={styles.sectionHeading}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.sectionTitle}>Quick access</Text>
@@ -1008,7 +1816,10 @@ export default function TeacherDashboard() {
                 return (
                   <TouchableOpacity
                     key={item.title}
-                    style={[styles.moduleCard, { width: cardWidth }]}
+                    style={[
+                      styles.moduleCard,
+                      { width: cardSize, height: cardSize },
+                    ]}
                     activeOpacity={0.78}
                     onPress={() => openModule(item)}
                     accessibilityRole="button"
@@ -1031,21 +1842,45 @@ export default function TeacherDashboard() {
                         },
                       ]}
                     >
-                      <Ionicons name={item.icon} size={23} color={item.color} />
+                      <Ionicons name={item.icon} size={22} color={item.color} />
                     </View>
 
-                    <Text
-                      style={styles.moduleTitle}
-                      numberOfLines={2}
-                      adjustsFontSizeToFit
-                      minimumFontScale={0.85}
-                    >
-                      {item.title}
+                    <Text style={styles.moduleTitle} numberOfLines={1}>
+                      {item.label ?? item.title}
                     </Text>
                   </TouchableOpacity>
                 );
               })}
             </View>
+
+            {socialLinks.length > 0 ? (
+              <View style={styles.scrollFooterSocial}>
+                <Text style={styles.scrollFooterCaption}>CONNECT WITH US</Text>
+                <View style={styles.scrollFooterIcons}>
+                  {socialLinks.map((item) => {
+                    const palette = getSocialStyle(item.platform);
+                    return (
+                      <TouchableOpacity
+                        key={item.id}
+                        accessibilityRole="button"
+                        accessibilityLabel={item.platform}
+                        style={[
+                          styles.socialIconBtn,
+                          { backgroundColor: palette.bg },
+                        ]}
+                        onPress={() => void openSocialUrl(item.url)}
+                        activeOpacity={0.78}
+                      >
+                        <SocialFooterIcon
+                          platform={item.platform}
+                          color={palette.color}
+                        />
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+            ) : null}
           </View>
         </ScrollView>
       ) : (
@@ -1114,7 +1949,7 @@ export default function TeacherDashboard() {
                   </View>
 
                   <Text style={styles.profileHeroCaption}>
-                    GyanDeep Academy Teacher Portal
+                    {institute?.name?.trim() || "Institute"} Teacher Portal
                   </Text>
                 </LinearGradient>
 
@@ -1162,7 +1997,9 @@ export default function TeacherDashboard() {
                     </View>
                   </View>
 
-                  <View style={styles.profileDetailRow}>
+                  <View
+                    style={[styles.profileDetailRow, { borderBottomWidth: 0 }]}
+                  >
                     <View style={styles.profileFieldIcon}>
                       <Feather name="briefcase" size={16} color={MUTED} />
                     </View>
@@ -1416,7 +2253,6 @@ const styles = StyleSheet.create({
     padding: 28,
   },
   errorScreen: { gap: 14 },
-  loadingText: { color: MUTED, marginTop: 14, fontSize: 14 },
   errorTitle: {
     color: NAVY,
     fontSize: 23,
@@ -1544,26 +2380,34 @@ const styles = StyleSheet.create({
     marginTop: 16,
   },
   dateText: { color: "#FFE4F0", fontSize: 11, fontWeight: "700" },
+
   profileCard: {
     backgroundColor: WHITE,
-    borderRadius: 17,
-    paddingHorizontal: 15,
-    paddingVertical: 13,
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     marginTop: 15,
+    shadowColor: "#1A0938",
+    shadowOpacity: 0.1,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 5 },
+    elevation: 3,
+  },
+  profileTopRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
   },
-  profileTextWrap: { flex: 1 },
+  profileTextWrap: { flex: 1, minWidth: 0 },
   profileName: { color: NAVY, fontSize: 14, fontWeight: "900" },
-  profilePhone: { color: MUTED, fontSize: 12, marginTop: 4 },
+  profilePhone: { color: MUTED, fontSize: 11.5, marginTop: 2 },
   activeBadge: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 5,
     backgroundColor: "#E7F8F0",
     paddingHorizontal: 9,
-    paddingVertical: 6,
+    paddingVertical: 5,
     borderRadius: 10,
   },
   activeDot: {
@@ -1573,13 +2417,232 @@ const styles = StyleSheet.create({
     backgroundColor: "#159A68",
   },
   activeText: { color: "#16845D", fontSize: 10, fontWeight: "800" },
+  teacherPulseDivider: {
+    height: 1,
+    backgroundColor: BORDER,
+    marginVertical: 10,
+  },
+  teacherPulseRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 6,
+  },
+  pulseChip: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "#F8F6FF",
+    borderRadius: 11,
+    paddingHorizontal: 7,
+    paddingVertical: 6,
+    minWidth: 0,
+  },
+  pulseMiniLabel: {
+    color: MUTED,
+    fontSize: 9,
+    fontWeight: "700",
+  },
+  pulseSalaryValue: {
+    color: "#15803D",
+    fontSize: 11,
+    fontWeight: "900",
+  },
+  pulseDaysValue: {
+    color: PURPLE,
+    fontSize: 11,
+    fontWeight: "900",
+  },
+  pulseStatusPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 7,
+    borderRadius: 11,
+  },
+  pulseStatusText: {
+    fontSize: 10,
+    fontWeight: "900",
+  },
 
-  content: { paddingHorizontal: 18, paddingTop: 22 },
+  content: { paddingHorizontal: 14, paddingTop: 22 },
+
+  attendanceSection: {
+    marginBottom: 22,
+  },
+  attendanceActionPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    backgroundColor: "#EFE7FF",
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 11,
+  },
+  attendanceActionText: {
+    color: PURPLE,
+    fontSize: 11,
+    fontWeight: "900",
+  },
+  attendanceGrid: {
+    flexDirection: "row",
+    gap: 10,
+    alignItems: "stretch",
+  },
+  presentSummaryCard: {
+    width: "38%",
+    backgroundColor: WHITE,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: BORDER,
+    padding: 12,
+    justifyContent: "space-between",
+    shadowColor: PINK_DARK,
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+  },
+  timetableCard: {
+    flex: 1,
+    minWidth: 0,
+    backgroundColor: WHITE,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: BORDER,
+    padding: 12,
+    justifyContent: "space-between",
+    shadowColor: PINK_DARK,
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+  },
+  attendanceCardHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 4,
+    marginBottom: 6,
+  },
+  attendanceEyebrow: {
+    color: MUTED,
+    fontSize: 9,
+    fontWeight: "800",
+    letterSpacing: 0.4,
+    flexShrink: 1,
+  },
+  attendanceBadge: {
+    width: 22,
+    height: 22,
+    borderRadius: 7,
+    backgroundColor: "#E7F8F0",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  attendanceBadgePurple: {
+    width: 22,
+    height: 22,
+    borderRadius: 7,
+    backgroundColor: "#EFE7FF",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  presentCenterWrap: {
+    alignItems: "center",
+    paddingVertical: 6,
+  },
+  attendanceBigRow: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    gap: 2,
+  },
+  attendanceBigPresent: {
+    color: "#16845D",
+    fontSize: 24,
+    fontWeight: "900",
+  },
+  attendanceBigDenom: {
+    color: MUTED,
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  attendanceSubCaption: {
+    color: MUTED,
+    fontSize: 10,
+    fontWeight: "600",
+    marginTop: 2,
+    textAlign: "center",
+  },
+  presentMiniList: {
+    borderTopWidth: 1,
+    borderTopColor: BORDER,
+    paddingTop: 6,
+    gap: 4,
+  },
+  presentMiniRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 4,
+  },
+  presentMiniName: {
+    flex: 1,
+    color: NAVY,
+    fontSize: 10,
+    fontWeight: "800",
+  },
+  presentMiniNum: {
+    color: "#16845D",
+    fontSize: 10,
+    fontWeight: "900",
+  },
+  scheduleList: {
+    gap: 3,
+  },
+  scheduleDivider: {
+    height: 1,
+    backgroundColor: BORDER,
+    marginVertical: 3,
+  },
+  scheduleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 6,
+    paddingVertical: 1,
+  },
+  scheduleSubject: {
+    color: NAVY,
+    fontSize: 10.5,
+    fontWeight: "800",
+  },
+  scheduleMeta: {
+    color: MUTED,
+    fontSize: 9,
+    fontWeight: "600",
+  },
+  scheduleTime: {
+    color: PURPLE,
+    fontSize: 9,
+    fontWeight: "800",
+  },
+  attendanceEmpty: {
+    color: MUTED,
+    fontSize: 11,
+    fontWeight: "600",
+    paddingVertical: 14,
+    textAlign: "center",
+  },
+
   sectionHeading: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     marginBottom: 15,
+    paddingHorizontal: 4,
     gap: 10,
   },
   sectionTitle: {
@@ -1607,13 +2670,12 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
   },
   moduleCard: {
-    minHeight: 116,
     backgroundColor: WHITE,
-    borderRadius: 20,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: "#E7E0FA",
-    paddingHorizontal: 8,
-    paddingVertical: 14,
+    paddingHorizontal: 4,
+    paddingVertical: 8,
     alignItems: "center",
     justifyContent: "center",
     shadowColor: PINK_DARK,
@@ -1624,38 +2686,66 @@ const styles = StyleSheet.create({
   },
   moduleBadge: {
     position: "absolute",
-    top: 8,
-    right: 8,
-    minWidth: 20,
-    height: 20,
-    borderRadius: 10,
+    top: 6,
+    right: 6,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
     backgroundColor: PINK,
-    paddingHorizontal: 5,
+    paddingHorizontal: 4,
     alignItems: "center",
     justifyContent: "center",
   },
   moduleBadgeText: {
     color: WHITE,
-    fontSize: 10,
+    fontSize: 9.5,
     fontWeight: "900",
   },
   moduleIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 16,
+    width: 42,
+    height: 42,
+    borderRadius: 14,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 10,
+    marginBottom: 7,
     borderWidth: 1,
   },
   moduleTitle: {
     width: "100%",
     color: "#241344",
-    fontSize: 11.5,
+    fontSize: 10,
     fontWeight: "800",
     textAlign: "center",
-    lineHeight: 15,
-    includeFontPadding: false,
+    lineHeight: 12,
+  },
+
+  scrollFooterSocial: {
+    marginTop: 24,
+    paddingTop: 18,
+    borderTopWidth: 1,
+    borderTopColor: BORDER,
+    alignItems: "center",
+    gap: 10,
+  },
+  scrollFooterCaption: {
+    color: MUTED,
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 1.2,
+  },
+  scrollFooterIcons: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: 10,
+  },
+  socialIconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    alignItems: "center",
+    justifyContent: "center",
   },
 
   bottomNav: {

@@ -1,7 +1,8 @@
-import { Platform } from "react-native";
+import { Linking, Platform } from "react-native";
 import * as Device from "expo-device";
 import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
+import { router } from "expo-router";
 
 import { supabase } from "./supabase";
 
@@ -15,18 +16,158 @@ Notifications.setNotificationHandler({
   }),
 });
 
+export async function ensureNotificationChannels(): Promise<void> {
+  if (Platform.OS !== "android") return;
+
+  await Notifications.setNotificationChannelAsync("default", {
+    name: "GyanDeep Academy",
+    importance: Notifications.AndroidImportance.MAX,
+    vibrationPattern: [0, 250, 250, 250],
+    sound: "default",
+    enableVibrate: true,
+    showBadge: false,
+  });
+
+  await Notifications.setNotificationChannelAsync("chat", {
+    name: "Chat Messages",
+    importance: Notifications.AndroidImportance.HIGH,
+    vibrationPattern: [0, 200, 150, 200],
+    sound: "default",
+    enableVibrate: true,
+    showBadge: true,
+  });
+}
+
+export async function requestMandatoryNotificationPermission() {
+  try {
+    await ensureNotificationChannels();
+
+    let permission = await Notifications.getPermissionsAsync();
+
+    if (!permission.granted) {
+      permission = await Notifications.requestPermissionsAsync();
+    }
+
+    if (permission.granted) {
+      return {
+        granted: true,
+        needsSettings: false,
+      };
+    }
+
+    return {
+      granted: false,
+      needsSettings: !permission.canAskAgain,
+    };
+  } catch (error) {
+    console.error("[push] Permission error:", error);
+
+    return {
+      granted: false,
+      needsSettings: false,
+    };
+  }
+}
+
+export async function openNotificationSettings() {
+  await Linking.openSettings();
+}
+
+async function getReadyExpoPushToken(): Promise<string | null> {
+  const isExpoGo =
+    Constants.appOwnership === "expo" ||
+    Constants.executionEnvironment === "storeClient";
+
+  if (isExpoGo) {
+    throw new Error(
+      "Remote push notifications require a development or production build.",
+    );
+  }
+
+  if (!Device.isDevice) {
+    throw new Error("A physical device is required.");
+  }
+
+  await ensureNotificationChannels();
+
+  let permission = await Notifications.getPermissionsAsync();
+  if (!permission.granted) {
+    permission = await Notifications.requestPermissionsAsync();
+  }
+
+  if (!permission.granted) {
+    throw new Error("Notification permission denied.");
+  }
+
+  const projectId =
+    Constants.easConfig?.projectId ??
+    Constants.expoConfig?.extra?.eas?.projectId;
+
+  if (!projectId) {
+    throw new Error("EAS project ID is missing.");
+  }
+
+  const tokenResponse = await Notifications.getExpoPushTokenAsync({
+    projectId,
+  });
+
+  return tokenResponse.data || null;
+}
+
+export async function registerUserPushToken(instituteId: string): Promise<boolean> {
+  try {
+    if (!instituteId?.trim()) {
+      throw new Error("Institute ID is required.");
+    }
+
+    const expoPushToken = await getReadyExpoPushToken();
+    if (!expoPushToken) {
+      throw new Error("Expo push token generation failed.");
+    }
+
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError || !user) {
+      throw new Error("Authenticated user is required to save push token.");
+    }
+
+    const { error } = await supabase.from("push_tokens").upsert(
+      {
+        user_id: user.id,
+        institute_id: instituteId,
+        expo_push_token: expoPushToken,
+        device_name: Device.deviceName ?? "Android device",
+        platform: Platform.OS,
+        is_active: true,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "user_id,expo_push_token" },
+    );
+
+    if (error) {
+      throw error;
+    }
+
+    return true;
+  } catch (error) {
+    console.warn("[push] User push token registration skipped/failed:", error);
+    return false;
+  }
+}
+
 export async function registerTeacherPushNotifications(
   instituteId: string,
 ): Promise<boolean> {
   try {
     console.log("[push] Starting teacher push registration.");
 
-    // Validate institute ID.
     if (!instituteId?.trim()) {
       throw new Error("Institute ID is required.");
     }
 
-    // Remote push notifications require a development or production build.
     const isExpoGo =
       Constants.appOwnership === "expo" ||
       Constants.executionEnvironment === "storeClient";
@@ -44,12 +185,10 @@ export async function registerTeacherPushNotifications(
       );
     }
 
-    // Push notifications require a physical device.
     if (!Device.isDevice) {
       throw new Error("A physical device is required.");
     }
 
-    // Register the timetable notification action.
     await Notifications.setNotificationCategoryAsync("teacher_timetable", [
       {
         identifier: "CHECK_TIMETABLE",
@@ -62,21 +201,9 @@ export async function registerTeacherPushNotifications(
 
     console.log("[push] Timetable notification category registered.");
 
-    // Configure Android notification channel.
-    if (Platform.OS === "android") {
-      await Notifications.setNotificationChannelAsync("default", {
-        name: "GyanDeep Academy",
-        importance: Notifications.AndroidImportance.MAX,
-        vibrationPattern: [0, 250, 250, 250],
-        sound: "default",
-        enableVibrate: true,
-        showBadge: false,
-      });
-    }
+    await ensureNotificationChannels();
 
-    // Check notification permissions.
     let permission = await Notifications.getPermissionsAsync();
-
     console.log("[push] Current permission:", permission);
 
     if (!permission.granted) {
@@ -89,7 +216,6 @@ export async function registerTeacherPushNotifications(
 
     console.log("[push] Notification permission granted.");
 
-    // Resolve the EAS project ID.
     const projectId =
       Constants.easConfig?.projectId ??
       Constants.expoConfig?.extra?.eas?.projectId;
@@ -100,7 +226,6 @@ export async function registerTeacherPushNotifications(
 
     console.log("[push] Project ID:", projectId);
 
-    // Generate Expo push token.
     const tokenResponse = await Notifications.getExpoPushTokenAsync({
       projectId,
     });
@@ -114,7 +239,9 @@ export async function registerTeacherPushNotifications(
     console.log("[push] Expo push token generated.");
     console.log("[push] Institute ID:", instituteId);
 
-    // Register the token with Supabase.
+    // Also store in push_tokens table so chat notifications work seamlessly
+    void registerUserPushToken(instituteId);
+
     const { data, error } = await supabase.functions.invoke(
       "register-teacher-push-token",
       {
@@ -158,4 +285,28 @@ export async function registerTeacherPushNotifications(
     console.error("[push] Registration failed:", error);
     return false;
   }
+}
+
+export function attachChatNotificationResponseListener(): () => void {
+  const subscription = Notifications.addNotificationResponseReceivedListener(
+    (response) => {
+      const data = response.notification.request.content.data as {
+        type?: string;
+        roomId?: string;
+        roomTitle?: string;
+      };
+
+      if (data?.type === "chat_message" && data.roomId) {
+        router.push({
+          pathname: "/chat",
+          params: {
+            roomId: data.roomId,
+            roomTitle: data.roomTitle || "Chat",
+          },
+        } as never);
+      }
+    },
+  );
+
+  return () => subscription.remove();
 }

@@ -13,19 +13,21 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { Feather } from "@expo/vector-icons";
+import { Feather, Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import * as FileSystem from "expo-file-system/legacy";
 import { router, useLocalSearchParams } from "expo-router";
 import { supabase } from "../lib/supabase";
 import AppAlert, { type AppAlertType } from "../components/AppAlert";
 
-const NAVY = "#4C02F7";
+const PRIMARY = "#4C02F7";
 const PURPLE_DARK = "#351078";
+const PURPLE_SOFT = "#EFE9FF";
 const BG = "#F5F3FF";
-const MUTED = "#706A85";
+const MUTED = "#6E6884";
 const BORDER = "#E4DDF7";
 const WHITE = "#FFFFFF";
+const DANGER = "#C34C57";
 
 const HOLIDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -155,6 +157,7 @@ export default function AddTeacherScreen() {
     let mounted = true;
 
     async function loadInstitute() {
+      setLoading(true);
       try {
         const {
           data: { user },
@@ -183,7 +186,6 @@ export default function AddTeacherScreen() {
         const activeInstituteId = memberships[0].institute_id;
         if (mounted) setInstituteId(activeInstituteId);
 
-        // In edit mode, load the existing teacher and prefill the same form.
         if (teacherId) {
           const { data: person, error: personError } = await supabase
             .from("institute_staff")
@@ -234,7 +236,7 @@ export default function AddTeacherScreen() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [teacherId]);
 
   const choosePhoto = async () => {
     try {
@@ -281,7 +283,6 @@ export default function AddTeacherScreen() {
       throw new Error("Select a teacher photo before uploading.");
     }
 
-    // Use the MIME type supplied by the picker when available.
     const selectedAsset = photo;
     const extensionFromUri = selectedAsset
       .split("?")[0]
@@ -303,7 +304,6 @@ export default function AddTeacherScreen() {
           ? "webp"
           : "jpg";
 
-    // expo-file-system reads local picker URIs; fetch(uri) can fail on devices.
     const base64 = await FileSystem.readAsStringAsync(selectedAsset, {
       encoding: FileSystem.EncodingType.Base64,
     });
@@ -435,7 +435,6 @@ export default function AddTeacherScreen() {
         savedTeacherId = staff.id;
       }
 
-      // Only upload when the user selects a new photo; keep the existing photo otherwise.
       if (photoSelected && photo && savedTeacherId) {
         try {
           await uploadTeacherPhoto(savedTeacherId);
@@ -520,24 +519,32 @@ export default function AddTeacherScreen() {
       style={styles.screen}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <StatusBar barStyle="light-content" backgroundColor={NAVY} />
+      <StatusBar barStyle="light-content" backgroundColor={PURPLE_DARK} />
 
       <View style={styles.header}>
         <Pressable
           onPress={() => router.back()}
           style={styles.backButton}
           hitSlop={8}
+          accessibilityLabel="Go back"
         >
-          <Feather name="arrow-left" size={25} color={WHITE} />
+          <Feather name="arrow-left" size={20} color={WHITE} />
         </Pressable>
-        <Text style={styles.headerTitle}>
-          {isEditing ? "Edit Teacher" : "Add Teacher"}
-        </Text>
+        <View style={styles.headerTextWrap}>
+          <Text style={styles.headerTitle}>
+            {isEditing ? "Edit Teacher" : "Add Teacher"}
+          </Text>
+          <Text style={styles.headerSubtitle}>
+            {isEditing
+              ? "Update profile, pay & schedule"
+              : "Create staff profile & pay rate"}
+          </Text>
+        </View>
       </View>
 
       {loading ? (
         <View style={styles.loader}>
-          <ActivityIndicator size="large" color={NAVY} />
+          <ActivityIndicator size="large" color={PRIMARY} />
           <Text style={styles.loadingText}>
             {isEditing ? "Loading teacher details…" : "Preparing form…"}
           </Text>
@@ -548,185 +555,230 @@ export default function AddTeacherScreen() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          <Pressable style={styles.photoArea} onPress={choosePhoto}>
-            {photo ? (
-              <Image source={{ uri: photo }} style={styles.photo} />
-            ) : (
-              <View style={styles.photoPlaceholder}>
-                <Feather name="camera" size={34} color="#9CB0BD" />
+          {/* Basic Profile Card */}
+          <View style={styles.card}>
+            <Pressable style={styles.photoArea} onPress={choosePhoto}>
+              <View style={styles.photoFrame}>
+                {photo ? (
+                  <Image source={{ uri: photo }} style={styles.photo} />
+                ) : (
+                  <View style={styles.photoPlaceholder}>
+                    <Ionicons
+                      name="person-outline"
+                      size={32}
+                      color={PRIMARY}
+                    />
+                  </View>
+                )}
+                <View style={styles.cameraBadge}>
+                  <Feather name="camera" size={13} color={WHITE} />
+                </View>
               </View>
-            )}
-            <Text style={styles.photoLabel}>
-              {photo ? "Change photo" : "Add photo"}
+              <Text style={styles.photoLabel}>
+                {photo ? "Change photo" : "Upload photo"}
+              </Text>
+              <Text style={styles.photoHint}>Square portrait works best</Text>
+            </Pressable>
+
+            <Text style={styles.label}>Full name</Text>
+            <View style={styles.inputBox}>
+              <Feather name="user" size={17} color={MUTED} />
+              <TextInput
+                value={name}
+                onChangeText={setName}
+                placeholder="e.g. Anita Sharma"
+                placeholderTextColor="#9B94B0"
+                style={styles.inputField}
+                autoCapitalize="words"
+                returnKeyType="next"
+              />
+            </View>
+
+            <Text style={styles.label}>
+              Phone number <Text style={styles.optional}>(optional)</Text>
             </Text>
-          </Pressable>
+            <View style={styles.inputBox}>
+              <Text style={styles.countryCode}>+91</Text>
+              <View style={styles.inputDivider} />
+              <TextInput
+                value={phone}
+                onChangeText={(value) =>
+                  setPhone(value.replace(/\D/g, "").slice(0, 10))
+                }
+                placeholder="10-digit mobile number"
+                placeholderTextColor="#9B94B0"
+                keyboardType="phone-pad"
+                style={styles.inputField}
+                maxLength={10}
+              />
+            </View>
 
-          <Text style={styles.label}>Full name</Text>
-          <TextInput
-            value={name}
-            onChangeText={setName}
-            placeholder="e.g. Anita Sharma"
-            placeholderTextColor="#9DB1BE"
-            style={styles.input}
-            autoCapitalize="words"
-            returnKeyType="next"
-          />
-
-          <Text style={styles.label}>Phone number</Text>
-          <View style={styles.phoneInput}>
-            <Text style={styles.countryCode}>+91</Text>
-            <View style={styles.phoneDivider} />
-            <TextInput
-              value={phone}
-              onChangeText={(value) =>
-                setPhone(value.replace(/\D/g, "").slice(0, 10))
-              }
-              placeholder="10-digit number (optional)"
-              placeholderTextColor="#9DB1BE"
-              keyboardType="phone-pad"
-              style={styles.phoneText}
-              maxLength={10}
-            />
+            <Text style={styles.label}>Staff type</Text>
+            <View style={styles.chips}>
+              {[
+                "Teacher",
+                "Peon",
+                "Driver",
+                "Accountant",
+                "Receptionist",
+                "Other",
+              ].map((item) => {
+                const selected = staffType === item;
+                return (
+                  <Pressable
+                    key={item}
+                    onPress={() => setStaffType(item)}
+                    style={[styles.chip, selected && styles.chipSelected]}
+                  >
+                    <Text
+                      style={[
+                        styles.chipText,
+                        selected && styles.chipTextSelected,
+                      ]}
+                    >
+                      {item}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
           </View>
 
-          <Text style={styles.label}>Staff type</Text>
-          <View style={styles.chips}>
-            {[
-              "Teacher",
-              "Peon",
-              "Driver",
-              "Accountant",
-              "Receptionist",
-              "Other",
-            ].map((item) => {
-              const selected = staffType === item;
-              return (
-                <Pressable
-                  key={item}
-                  onPress={() => setStaffType(item)}
-                  style={[styles.chip, selected && styles.chipSelected]}
-                >
-                  <Text
+          {/* Compensation Card */}
+          <View style={styles.card}>
+            <View style={styles.cardHeaderRow}>
+              <Ionicons name="wallet-outline" size={18} color={PRIMARY} />
+              <Text style={styles.cardSectionTitle}>Compensation</Text>
+            </View>
+
+            <Text style={styles.compactLabel}>Salary type</Text>
+            <View style={styles.salarySegment}>
+              {(
+                [
+                  { label: "Monthly", value: "monthly" },
+                  { label: "Daily", value: "daily" },
+                  { label: "Batch", value: "batch" },
+                ] as const
+              ).map((item) => {
+                const selected = salaryType === item.value;
+                return (
+                  <Pressable
+                    key={item.value}
+                    onPress={() => setSalaryType(item.value)}
                     style={[
-                      styles.chipText,
-                      selected && styles.chipTextSelected,
+                      styles.salarySegmentItem,
+                      selected && styles.salarySegmentSelected,
                     ]}
                   >
-                    {item}
-                  </Text>
-                </Pressable>
-              );
-            })}
+                    <Text
+                      style={[
+                        styles.salarySegmentText,
+                        selected && styles.salarySegmentTextSelected,
+                      ]}
+                    >
+                      {item.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <Text style={styles.label}>{salaryLabel}</Text>
+            <View style={styles.inputBox}>
+              <Text style={styles.rupee}>₹</Text>
+              <TextInput
+                value={amount}
+                onChangeText={setAmount}
+                placeholder="0"
+                placeholderTextColor="#9B94B0"
+                keyboardType="decimal-pad"
+                style={styles.moneyField}
+              />
+            </View>
           </View>
 
-          <Text style={styles.label}>Salary type</Text>
-          <View style={styles.salarySegment}>
-            {(
-              [
-                { label: "Monthly", value: "monthly" },
-                { label: "Daily", value: "daily" },
-                { label: "Batch", value: "batch" },
-              ] as const
-            ).map((item) => {
-              const selected = salaryType === item.value;
-              return (
-                <Pressable
-                  key={item.value}
-                  onPress={() => setSalaryType(item.value)}
-                  style={[
-                    styles.salarySegmentItem,
-                    selected && styles.salarySegmentSelected,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.salarySegmentText,
-                      selected && styles.salarySegmentTextSelected,
-                    ]}
+          {/* Schedule & Dates Card */}
+          <View style={styles.card}>
+            <View style={styles.cardHeaderRow}>
+              <Ionicons name="calendar-outline" size={18} color={PRIMARY} />
+              <Text style={styles.cardSectionTitle}>Schedule & Dates</Text>
+            </View>
+
+            <Text style={styles.compactLabel}>
+              Weekly holidays{" "}
+              <Text style={styles.optional}>(select multiple)</Text>
+            </Text>
+            <View style={styles.holidays}>
+              {HOLIDAYS.map((day) => {
+                const selected = weeklyHolidays.includes(day);
+                return (
+                  <Pressable
+                    key={day}
+                    onPress={() => toggleHoliday(day)}
+                    style={[styles.day, selected && styles.daySelected]}
                   >
-                    {item.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+                    <Text
+                      style={[
+                        styles.dayText,
+                        selected && styles.dayTextSelected,
+                      ]}
+                    >
+                      {day}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
 
-          <Text style={styles.label}>{salaryLabel}</Text>
-          <View style={styles.moneyInput}>
-            <Text style={styles.rupee}>₹</Text>
-            <TextInput
-              value={amount}
-              onChangeText={setAmount}
-              placeholder="0"
-              placeholderTextColor="#9DB1BE"
-              keyboardType="decimal-pad"
-              style={styles.moneyText}
-            />
-          </View>
-
-          <Text style={styles.label}>
-            Weekly holidays{" "}
-            <Text style={styles.optional}>(select multiple)</Text>
-          </Text>
-          <View style={styles.holidays}>
-            {HOLIDAYS.map((day) => {
-              const selected = weeklyHolidays.includes(day);
-              return (
-                <Pressable
-                  key={day}
-                  onPress={() => toggleHoliday(day)}
-                  style={[styles.day, selected && styles.daySelected]}
-                >
-                  <Text
-                    style={[styles.dayText, selected && styles.dayTextSelected]}
-                  >
-                    {day}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          <Text style={styles.label}>
-            Joining date <Text style={styles.optional}>(optional)</Text>
-          </Text>
-          <Pressable
-            style={styles.dateInput}
-            onPress={() => openDatePicker("joining")}
-          >
-            <Text
-              style={[styles.dateText, !joiningDate && styles.placeholderText]}
+            <Text style={styles.label}>
+              Joining date <Text style={styles.optional}>(optional)</Text>
+            </Text>
+            <Pressable
+              style={styles.dateInput}
+              onPress={() => openDatePicker("joining")}
             >
-              {joiningDate ? prettyDate(joiningDate) : "Select joining date"}
-            </Text>
-            <Feather name="calendar" size={21} color={NAVY} />
-          </Pressable>
-          {!!joiningDate && (
-            <Pressable onPress={() => setJoiningDate("")}>
-              <Text style={styles.clearDate}>Clear joining date</Text>
+              <Text
+                style={[
+                  styles.dateText,
+                  !joiningDate && styles.placeholderText,
+                ]}
+              >
+                {joiningDate ? prettyDate(joiningDate) : "Select joining date"}
+              </Text>
+              <Feather name="calendar" size={18} color={PRIMARY} />
             </Pressable>
-          )}
+            {!!joiningDate && (
+              <Pressable
+                style={styles.clearDateBtn}
+                onPress={() => setJoiningDate("")}
+              >
+                <Feather name="x" size={13} color={DANGER} />
+                <Text style={styles.clearDate}>Clear joining date</Text>
+              </Pressable>
+            )}
 
-          <Text style={styles.label}>
-            Date of birth <Text style={styles.optional}>(optional)</Text>
-          </Text>
-          <Pressable
-            style={styles.dateInput}
-            onPress={() => openDatePicker("dob")}
-          >
-            <Text style={[styles.dateText, !dob && styles.placeholderText]}>
-              {dob ? prettyDate(dob) : "Select date"}
+            <Text style={styles.label}>
+              Date of birth <Text style={styles.optional}>(optional)</Text>
             </Text>
-            <Feather name="calendar" size={21} color={MUTED} />
-          </Pressable>
-
-          {!!dob && (
-            <Pressable onPress={() => setDob("")}>
-              <Text style={styles.clearDate}>Clear date</Text>
+            <Pressable
+              style={styles.dateInput}
+              onPress={() => openDatePicker("dob")}
+            >
+              <Text style={[styles.dateText, !dob && styles.placeholderText]}>
+                {dob ? prettyDate(dob) : "Select date"}
+              </Text>
+              <Feather name="calendar" size={18} color={MUTED} />
             </Pressable>
-          )}
 
-          <View style={{ height: 110 }} />
+            {!!dob && (
+              <Pressable style={styles.clearDateBtn} onPress={() => setDob("")}>
+                <Feather name="x" size={13} color={DANGER} />
+                <Text style={styles.clearDate}>Clear date</Text>
+              </Pressable>
+            )}
+          </View>
+
+          <View style={{ height: 96 }} />
         </ScrollView>
       )}
 
@@ -742,9 +794,16 @@ export default function AddTeacherScreen() {
           {saving ? (
             <ActivityIndicator color={WHITE} />
           ) : (
-            <Text style={styles.saveText}>
-              {isEditing ? "Update Teacher" : "Save Teacher"}
-            </Text>
+            <View style={styles.saveInner}>
+              <Feather
+                name={isEditing ? "check-circle" : "user-plus"}
+                size={18}
+                color={WHITE}
+              />
+              <Text style={styles.saveText}>
+                {isEditing ? "Update Teacher" : "Save Teacher"}
+              </Text>
+            </View>
           )}
         </Pressable>
       </View>
@@ -785,7 +844,7 @@ export default function AddTeacherScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Go to current month"
               >
-                <Feather name="calendar" size={14} color={NAVY} />
+                <Feather name="calendar" size={13} color={PRIMARY} />
                 <Text style={styles.todayButtonText}>Today</Text>
               </Pressable>
             </View>
@@ -805,7 +864,7 @@ export default function AddTeacherScreen() {
                 }}
                 accessibilityLabel="Previous month"
               >
-                <Feather name="chevron-left" size={22} color={NAVY} />
+                <Feather name="chevron-left" size={20} color={PRIMARY} />
               </Pressable>
               <Pressable
                 style={styles.monthTitleButton}
@@ -822,8 +881,8 @@ export default function AddTeacherScreen() {
                 </Text>
                 <Feather
                   name={showYearPicker ? "chevron-up" : "chevron-down"}
-                  size={17}
-                  color={NAVY}
+                  size={16}
+                  color={PRIMARY}
                 />
               </Pressable>
               <Pressable
@@ -840,7 +899,7 @@ export default function AddTeacherScreen() {
                 }}
                 accessibilityLabel="Next month"
               >
-                <Feather name="chevron-right" size={22} color={NAVY} />
+                <Feather name="chevron-right" size={20} color={PRIMARY} />
               </Pressable>
             </View>
 
@@ -880,7 +939,11 @@ export default function AddTeacherScreen() {
                           {year}
                         </Text>
                         {selectedYear ? (
-                          <Feather name="check-circle" size={19} color={NAVY} />
+                          <Feather
+                            name="check-circle"
+                            size={18}
+                            color={PRIMARY}
+                          />
                         ) : null}
                       </Pressable>
                     );
@@ -982,204 +1045,288 @@ export default function AddTeacherScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: BG },
   header: {
-    height: 78,
     backgroundColor: PURPLE_DARK,
     flexDirection: "row",
     alignItems: "center",
-    paddingTop: 35,
-    paddingHorizontal: 18,
-    gap: 14,
+    paddingTop: Platform.OS === "android" ? 36 : 44,
+    paddingBottom: 14,
+    paddingHorizontal: 16,
+    gap: 12,
+    borderBottomLeftRadius: 20,
+    borderBottomRightRadius: 20,
   },
   backButton: {
-    width: 34,
-    height: 44,
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: "rgba(255,255,255,0.14)",
     alignItems: "center",
     justifyContent: "center",
   },
+  headerTextWrap: { flex: 1 },
   headerTitle: {
-    fontSize: 22,
+    fontSize: 19,
     fontWeight: "800",
     color: WHITE,
-    letterSpacing: 0.2,
+    letterSpacing: 0.15,
   },
-  content: { paddingHorizontal: 18, paddingTop: 8, paddingBottom: 28 },
-  photoArea: { alignItems: "center", paddingTop: 24, paddingBottom: 20 },
+  headerSubtitle: {
+    fontSize: 12,
+    color: "#D8CCFF",
+    marginTop: 1,
+    fontWeight: "500",
+  },
+  content: {
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 24,
+    gap: 14,
+  },
+  card: {
+    backgroundColor: WHITE,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: BORDER,
+    padding: 16,
+    shadowColor: PURPLE_DARK,
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 1,
+  },
+  cardHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginBottom: 12,
+  },
+  cardSectionTitle: {
+    fontSize: 15,
+    fontWeight: "800",
+    color: PURPLE_DARK,
+  },
+  photoArea: {
+    alignItems: "center",
+    paddingTop: 2,
+    paddingBottom: 8,
+  },
+  photoFrame: {
+    position: "relative",
+    width: 96,
+    height: 96,
+  },
   photoPlaceholder: {
-    width: 112,
-    height: 112,
-    borderRadius: 30,
-    backgroundColor: "#EEE8FF",
+    width: 96,
+    height: 96,
+    borderRadius: 26,
+    backgroundColor: PURPLE_SOFT,
     borderWidth: 1.5,
     borderStyle: "dashed",
-    borderColor: "#C8D5DE",
+    borderColor: "#C5B4F5",
     alignItems: "center",
     justifyContent: "center",
   },
   photo: {
-    width: 112,
-    height: 112,
-    borderRadius: 30,
-    backgroundColor: BG,
+    width: 96,
+    height: 96,
+    borderRadius: 26,
+    backgroundColor: PURPLE_SOFT,
+  },
+  cameraBadge: {
+    position: "absolute",
+    right: -2,
+    bottom: -2,
+    width: 28,
+    height: 28,
+    borderRadius: 10,
+    backgroundColor: PRIMARY,
+    borderWidth: 2,
+    borderColor: WHITE,
+    alignItems: "center",
+    justifyContent: "center",
   },
   photoLabel: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: "700",
-    color: NAVY,
-    marginTop: 10,
+    color: PRIMARY,
+    marginTop: 9,
+  },
+  photoHint: {
+    fontSize: 11.5,
+    color: MUTED,
+    marginTop: 2,
+  },
+  compactLabel: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: PURPLE_DARK,
+    marginBottom: 8,
   },
   label: {
-    fontSize: 14,
-    fontWeight: "800",
+    fontSize: 13,
+    fontWeight: "700",
     color: PURPLE_DARK,
-    marginTop: 20,
-    marginBottom: 10,
+    marginTop: 14,
+    marginBottom: 8,
   },
-  optional: { fontWeight: "500", fontSize: 13, color: "#94A7B4" },
-  input: {
-    height: 60,
-    borderRadius: 16,
-    borderWidth: 1.5,
-    borderColor: BORDER,
-    paddingHorizontal: 16,
-    fontSize: 17,
-    color: NAVY,
-  },
-  phoneInput: {
-    height: 60,
-    borderRadius: 16,
-    borderWidth: 1.5,
-    borderColor: BORDER,
-    paddingHorizontal: 15,
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  countryCode: { fontSize: 16, fontWeight: "800", color: MUTED },
-  phoneDivider: {
-    width: 1,
-    height: 30,
-    backgroundColor: BORDER,
-    marginHorizontal: 13,
-  },
-  phoneText: { flex: 1, fontSize: 16, color: NAVY },
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  chip: {
-    borderWidth: 1.5,
-    borderColor: BORDER,
-    borderRadius: 28,
-    paddingHorizontal: 15,
-    paddingVertical: 12,
-  },
-  chipSelected: { backgroundColor: NAVY, borderColor: NAVY },
-  chipText: { fontSize: 15, fontWeight: "600", color: MUTED },
-  chipTextSelected: { color: WHITE },
-  salarySegment: {
-    backgroundColor: "#ECE6FC",
-    padding: 5,
-    borderRadius: 18,
-    flexDirection: "row",
-    gap: 3,
-  },
-  salarySegmentItem: {
-    flex: 1,
-    paddingVertical: 14,
-    alignItems: "center",
+  optional: { fontWeight: "500", fontSize: 12, color: "#8E87A3" },
+  inputBox: {
+    height: 50,
     borderRadius: 14,
-  },
-  salarySegmentSelected: {
-    backgroundColor: WHITE,
-    elevation: 2,
-    shadowColor: "#4C02F7",
-    shadowOpacity: 0.1,
-    shadowRadius: 5,
-    shadowOffset: { width: 0, height: 2 },
-  },
-  salarySegmentText: { fontSize: 15, fontWeight: "700", color: MUTED },
-  salarySegmentTextSelected: { color: NAVY },
-  moneyInput: {
-    height: 60,
-    borderRadius: 16,
-    borderWidth: 1.5,
+    borderWidth: 1.25,
     borderColor: BORDER,
-    paddingHorizontal: 16,
+    backgroundColor: "#FCFBFF",
+    paddingHorizontal: 14,
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
   },
-  rupee: { fontSize: 19, fontWeight: "800", color: MUTED },
-  moneyText: { flex: 1, fontSize: 18, color: NAVY },
-  holidays: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  day: {
-    minWidth: 50,
-    paddingHorizontal: 12,
-    height: 48,
-    borderRadius: 15,
-    borderWidth: 1.5,
+  inputField: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: "500",
+    color: PURPLE_DARK,
+    paddingVertical: 0,
+  },
+  countryCode: { fontSize: 14, fontWeight: "800", color: PURPLE_DARK },
+  inputDivider: {
+    width: 1,
+    height: 22,
+    backgroundColor: BORDER,
+  },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  chip: {
+    borderWidth: 1.25,
     borderColor: BORDER,
+    backgroundColor: "#FCFBFF",
+    borderRadius: 20,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+  },
+  chipSelected: { backgroundColor: PRIMARY, borderColor: PRIMARY },
+  chipText: { fontSize: 13, fontWeight: "600", color: MUTED },
+  chipTextSelected: { color: WHITE, fontWeight: "700" },
+  salarySegment: {
+    backgroundColor: PURPLE_SOFT,
+    padding: 4,
+    borderRadius: 14,
+    flexDirection: "row",
+    gap: 4,
+  },
+  salarySegmentItem: {
+    flex: 1,
+    paddingVertical: 10,
+    alignItems: "center",
+    borderRadius: 11,
+  },
+  salarySegmentSelected: {
+    backgroundColor: WHITE,
+    elevation: 2,
+    shadowColor: PRIMARY,
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 1 },
+  },
+  salarySegmentText: { fontSize: 13.5, fontWeight: "600", color: MUTED },
+  salarySegmentTextSelected: { color: PRIMARY, fontWeight: "800" },
+  rupee: { fontSize: 16, fontWeight: "800", color: PRIMARY },
+  moneyField: {
+    flex: 1,
+    fontSize: 16,
+    fontWeight: "700",
+    color: PURPLE_DARK,
+    paddingVertical: 0,
+  },
+  holidays: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    gap: 6,
+  },
+  day: {
+    flex: 1,
+    height: 42,
+    borderRadius: 12,
+    borderWidth: 1.25,
+    borderColor: BORDER,
+    backgroundColor: "#FCFBFF",
     alignItems: "center",
     justifyContent: "center",
   },
-  daySelected: { backgroundColor: NAVY, borderColor: NAVY },
-  dayText: { fontSize: 14, fontWeight: "700", color: MUTED },
+  daySelected: { backgroundColor: PRIMARY, borderColor: PRIMARY },
+  dayText: { fontSize: 12.5, fontWeight: "700", color: MUTED },
   dayTextSelected: { color: WHITE },
   dateInput: {
-    height: 60,
-    borderRadius: 16,
-    borderWidth: 1.5,
+    height: 50,
+    borderRadius: 14,
+    borderWidth: 1.25,
     borderColor: BORDER,
-    paddingHorizontal: 16,
+    backgroundColor: "#FCFBFF",
+    paddingHorizontal: 14,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
   },
-  dateText: { fontSize: 16, color: NAVY },
-  placeholderText: { color: "#9DB1BE" },
-  clearDate: {
-    color: "#C34C57",
-    fontWeight: "700",
-    marginTop: 8,
+  dateText: { fontSize: 14.5, fontWeight: "600", color: PURPLE_DARK },
+  placeholderText: { color: "#9B94B0", fontWeight: "500" },
+  clearDateBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    marginTop: 6,
     alignSelf: "flex-end",
+    paddingVertical: 2,
+  },
+  clearDate: {
+    color: DANGER,
+    fontSize: 12,
+    fontWeight: "700",
   },
   footer: {
     position: "absolute",
     bottom: 0,
     left: 0,
     right: 0,
-    paddingHorizontal: 18,
-    paddingTop: 12,
-    paddingBottom: 24,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: Platform.OS === "ios" ? 24 : 14,
     backgroundColor: WHITE,
     borderTopWidth: 1,
     borderTopColor: BORDER,
   },
   saveButton: {
-    height: 60,
-    borderRadius: 17,
-    backgroundColor: NAVY,
+    height: 52,
+    borderRadius: 15,
+    backgroundColor: PRIMARY,
     alignItems: "center",
     justifyContent: "center",
-    elevation: 4,
-    shadowColor: NAVY,
-    shadowOpacity: 0.22,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 4 },
+    elevation: 3,
+    shadowColor: PRIMARY,
+    shadowOpacity: 0.2,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
+  },
+  saveInner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
   },
   saveButtonDisabled: { opacity: 0.65 },
-  saveText: { fontSize: 20, fontWeight: "800", color: WHITE },
+  saveText: { fontSize: 16, fontWeight: "800", color: WHITE },
   loader: { flex: 1, alignItems: "center", justifyContent: "center" },
-  loadingText: { color: MUTED, marginTop: 10 },
+  loadingText: { color: MUTED, fontSize: 13.5, marginTop: 10 },
   modalShade: {
     flex: 1,
-    backgroundColor: "#0008",
+    backgroundColor: "rgba(20, 12, 46, 0.55)",
     alignItems: "center",
     justifyContent: "center",
-    padding: 20,
+    padding: 18,
   },
   calendarModal: {
     width: "100%",
-    maxWidth: 430,
-    maxHeight: "92%",
+    maxWidth: 400,
+    maxHeight: "90%",
     backgroundColor: WHITE,
-    borderRadius: 22,
+    borderRadius: 20,
     padding: 16,
     borderWidth: 1,
     borderColor: BORDER,
@@ -1188,37 +1335,37 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 14,
+    marginBottom: 12,
   },
   calendarEyebrow: {
-    color: NAVY,
+    color: PRIMARY,
     fontSize: 10,
-    letterSpacing: 1.1,
+    letterSpacing: 1,
     fontWeight: "900",
-    marginBottom: 4,
+    marginBottom: 3,
   },
-  calendarHint: { color: MUTED, fontSize: 13, fontWeight: "600" },
+  calendarHint: { color: MUTED, fontSize: 12.5, fontWeight: "600" },
   todayButton: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    backgroundColor: "#F0E8FF",
-    borderRadius: 12,
-    paddingHorizontal: 11,
-    paddingVertical: 8,
+    gap: 5,
+    backgroundColor: PURPLE_SOFT,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
   },
-  todayButtonText: { color: NAVY, fontSize: 12, fontWeight: "900" },
+  todayButtonText: { color: PRIMARY, fontSize: 12, fontWeight: "800" },
   monthRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 7,
+    gap: 6,
     marginBottom: 10,
   },
   monthArrow: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
+    width: 36,
+    height: 36,
+    borderRadius: 11,
     backgroundColor: "#F6F2FF",
     alignItems: "center",
     justifyContent: "center",
@@ -1227,31 +1374,31 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 7,
+    gap: 6,
     paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderRadius: 12,
-    backgroundColor: "#F0E8FF",
+    paddingVertical: 8,
+    borderRadius: 11,
+    backgroundColor: PURPLE_SOFT,
   },
-  monthTitle: { color: NAVY, fontSize: 14, fontWeight: "900" },
+  monthTitle: { color: PURPLE_DARK, fontSize: 13.5, fontWeight: "800" },
   yearPickerPanel: {
     borderWidth: 1,
     borderColor: "#E9E0FF",
-    borderRadius: 15,
+    borderRadius: 14,
     backgroundColor: "#FCFBFF",
     padding: 10,
   },
   yearPickerTitle: {
-    color: NAVY,
-    fontSize: 13,
-    fontWeight: "900",
+    color: PURPLE_DARK,
+    fontSize: 12.5,
+    fontWeight: "800",
     marginBottom: 6,
     paddingHorizontal: 6,
   },
-  yearList: { maxHeight: 300 },
+  yearList: { maxHeight: 280 },
   yearListContent: { paddingBottom: 4 },
   yearOption: {
-    minHeight: 44,
+    minHeight: 42,
     paddingHorizontal: 12,
     borderBottomWidth: 1,
     borderBottomColor: "#F0ECF8",
@@ -1260,31 +1407,32 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     borderRadius: 10,
   },
-  yearOptionActive: { backgroundColor: "#F0E8FF" },
-  yearOptionText: { color: PURPLE_DARK, fontSize: 14, fontWeight: "600" },
-  yearOptionTextActive: { color: NAVY, fontWeight: "900" },
+  yearOptionActive: { backgroundColor: PURPLE_SOFT },
+  yearOptionText: { color: PURPLE_DARK, fontSize: 13.5, fontWeight: "600" },
+  yearOptionTextActive: { color: PRIMARY, fontWeight: "800" },
   calendarGrid: { flexDirection: "row", flexWrap: "wrap" },
   weekday: {
     width: "14.285%",
     textAlign: "center",
-    color: "#96AAB9",
-    fontWeight: "900",
-    paddingVertical: 10,
+    color: "#8E87A3",
+    fontSize: 12,
+    fontWeight: "800",
+    paddingVertical: 8,
   },
   dayCell: {
     width: "14.285%",
     aspectRatio: 1,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 13,
+    borderRadius: 12,
     marginVertical: 1,
   },
-  dayCellSelected: { backgroundColor: NAVY },
-  dayCellToday: { borderWidth: 1.5, borderColor: "#C4B5FD" },
+  dayCellSelected: { backgroundColor: PRIMARY },
+  dayCellToday: { borderWidth: 1.5, borderColor: "#B79CFF" },
   dayCellDisabled: { opacity: 0.35 },
-  calendarDayText: { color: PURPLE_DARK, fontSize: 14, fontWeight: "700" },
-  calendarDayTextSelected: { color: WHITE, fontWeight: "900" },
-  dayTextToday: { color: NAVY, fontWeight: "900" },
+  calendarDayText: { color: PURPLE_DARK, fontSize: 13.5, fontWeight: "700" },
+  calendarDayTextSelected: { color: WHITE, fontWeight: "800" },
+  dayTextToday: { color: PRIMARY, fontWeight: "800" },
   dayTextDisabled: { color: "#AAB2C0" },
   calendarFooter: {
     flexDirection: "row",
@@ -1294,23 +1442,23 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: BORDER,
     marginTop: 10,
-    paddingTop: 12,
+    paddingTop: 10,
   },
   legendDot: {
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: "#C4B5FD",
+    backgroundColor: "#B79CFF",
   },
-  legendDotSelected: { backgroundColor: NAVY, marginLeft: 10 },
+  legendDotSelected: { backgroundColor: PRIMARY, marginLeft: 10 },
   calendarFooterText: { color: MUTED, fontSize: 11, fontWeight: "700" },
   calendarCancel: {
-    minHeight: 44,
-    marginTop: 12,
-    borderRadius: 12,
-    backgroundColor: "#F0E8FF",
+    minHeight: 42,
+    marginTop: 10,
+    borderRadius: 11,
+    backgroundColor: PURPLE_SOFT,
     alignItems: "center",
     justifyContent: "center",
   },
-  calendarCancelText: { color: NAVY, fontWeight: "900" },
+  calendarCancelText: { color: PRIMARY, fontSize: 13.5, fontWeight: "800" },
 });

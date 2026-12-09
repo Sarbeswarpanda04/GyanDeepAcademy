@@ -14,7 +14,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { Feather } from "@expo/vector-icons";
+import { Feather, Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import * as Sharing from "expo-sharing";
@@ -24,6 +24,7 @@ import AppAlert, { AppAlertType } from "../../components/AppAlert";
 
 // GyanDeep Academy Design Tokens
 const HEADER_GRADIENT = ["#611CD0", "#44109D", "#4C02F7"] as const;
+const INACTIVE_GRADIENT = ["#3F3A52", "#2D283E", "#4A4166"] as const;
 const NAVY = "#351078";
 const GOLD = "#E9D8FF";
 const PURPLE = "#611CD0";
@@ -44,10 +45,13 @@ const GREEN_UI = "#188653";
 const GREEN_BG = "#DCFCE7";
 const RED = "#DC2626";
 const RED_UI = "#D54848";
+const RED_BG = "#FEE2E2";
 const AMBER = "#D97706";
 const AMBER_UI = "#B7791F";
+const AMBER_BG = "#FEF3C7";
 
 type SalaryType = "monthly" | "daily" | "batch";
+type StaffStatus = "active" | "inactive";
 type AttendanceStatus = "absent" | "holiday" | "present";
 type Session = "morning" | "evening" | "batch";
 type AdjustmentType = "addition" | "deduction";
@@ -225,6 +229,9 @@ export default function TeacherDetailsScreen() {
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [photoFailed, setPhotoFailed] = useState(false);
   const [deletingTeacher, setDeletingTeacher] = useState(false);
+  const [updatingStatus, setUpdatingStatus] = useState(false);
+  const [statusSheet, setStatusSheet] = useState(false);
+
   const [attendance, setAttendance] = useState<Record<string, AttendanceRow>>(
     {},
   );
@@ -301,7 +308,8 @@ export default function TeacherDetailsScreen() {
     }));
   };
 
-  // Resolve storage path or Supabase storage URL across candidate buckets (identical to RecordPayoutScreen)
+  const isActive = (staff?.status ?? "active").toLowerCase() === "active";
+
   const resolveStorageAssetUrl = async (
     rawValue: unknown,
     buckets: string[],
@@ -311,7 +319,6 @@ export default function TeacherDetailsScreen() {
     const trimmed = rawValue.trim();
     if (trimmed.startsWith("data:")) return trimmed;
 
-    // Extract bucket + object path if stored as a Supabase Storage URL
     if (/^https?:\/\//i.test(trimmed)) {
       const storageMatch = trimmed.match(
         /\/storage\/v1\/object\/(?:public|sign|authenticated)\/([^/]+)\/(.+?)(?:\?|$)/,
@@ -370,7 +377,6 @@ export default function TeacherDetailsScreen() {
     return null;
   };
 
-  // Resolve institute logo URL from database path or direct URL
   const resolveInstituteLogo = async (inst: Record<string, any>) => {
     const rawLogo =
       inst.logo_path || inst.logo_url || inst.logo || inst.avatar_url;
@@ -385,7 +391,6 @@ export default function TeacherDetailsScreen() {
     return resolveStorageAssetUrl(rawLogo, candidateBuckets);
   };
 
-  // Resolve institute stamp URL from database path or direct URL (stored in signature_url / stamp_url)
   const resolveInstituteStamp = async (inst: Record<string, any>) => {
     const rawStamp =
       inst.stamp_url ||
@@ -408,52 +413,55 @@ export default function TeacherDetailsScreen() {
     return resolveStorageAssetUrl(rawStamp, candidateBuckets);
   };
 
-  const loadInstituteBranding = useCallback(async (instId: string) => {
-    const { data: instData } = await supabase
-      .from("institutes")
-      .select("*")
-      .eq("id", instId)
-      .maybeSingle();
+  const loadInstituteBranding = useCallback(
+    async (instId: string) => {
+      const { data: instData } = await supabase
+        .from("institutes")
+        .select("*")
+        .eq("id", instId)
+        .maybeSingle();
 
-    const inst = instData as Record<string, any> | null;
-    if (!inst) {
+      const inst = instData as Record<string, any> | null;
+      if (!inst) {
+        return {
+          name: instituteName,
+          subtitle: instituteSubtitle,
+          logoUrl: instituteLogoUrl,
+          stampUrl: instituteStampUrl,
+        };
+      }
+
+      const name = inst.name ? String(inst.name) : "GyanDeep Academy";
+      const sub = inst.address || inst.city || inst.tagline;
+      const subtitle = sub ? String(sub) : "Excellence in Education";
+
+      const [resolvedLogo, resolvedStamp] = await Promise.all([
+        resolveInstituteLogo(inst),
+        resolveInstituteStamp(inst),
+      ]);
+
+      setInstituteName(name);
+      setInstituteSubtitle(subtitle);
+
+      if (resolvedLogo) {
+        setLogoLoadFailed(false);
+        setInstituteLogoUrl(resolvedLogo);
+      }
+
+      if (resolvedStamp) {
+        setStampLoadFailed(false);
+        setInstituteStampUrl(resolvedStamp);
+      }
+
       return {
-        name: instituteName,
-        subtitle: instituteSubtitle,
-        logoUrl: instituteLogoUrl,
-        stampUrl: instituteStampUrl,
+        name,
+        subtitle,
+        logoUrl: resolvedLogo ?? instituteLogoUrl,
+        stampUrl: resolvedStamp ?? instituteStampUrl,
       };
-    }
-
-    const name = inst.name ? String(inst.name) : "GyanDeep Academy";
-    const sub = inst.address || inst.city || inst.tagline;
-    const subtitle = sub ? String(sub) : "Excellence in Education";
-
-    const [resolvedLogo, resolvedStamp] = await Promise.all([
-      resolveInstituteLogo(inst),
-      resolveInstituteStamp(inst),
-    ]);
-
-    setInstituteName(name);
-    setInstituteSubtitle(subtitle);
-
-    if (resolvedLogo) {
-      setLogoLoadFailed(false);
-      setInstituteLogoUrl(resolvedLogo);
-    }
-
-    if (resolvedStamp) {
-      setStampLoadFailed(false);
-      setInstituteStampUrl(resolvedStamp);
-    }
-
-    return {
-      name,
-      subtitle,
-      logoUrl: resolvedLogo ?? instituteLogoUrl,
-      stampUrl: resolvedStamp ?? instituteStampUrl,
-    };
-  }, [instituteLogoUrl, instituteName, instituteStampUrl, instituteSubtitle]);
+    },
+    [instituteLogoUrl, instituteName, instituteStampUrl, instituteSubtitle],
+  );
 
   const load = useCallback(async () => {
     if (!staffId) {
@@ -498,7 +506,6 @@ export default function TeacherDetailsScreen() {
       const person = staffResult.data;
       setStaff(person as Staff);
 
-      // Load this teacher's assigned subjects, grouped by class.
       const [classesResult, subjectsResult, assignmentsResult] =
         await Promise.all([
           supabase
@@ -528,7 +535,6 @@ export default function TeacherDetailsScreen() {
         (assignmentsResult.data ?? []) as SubjectAssignment[],
       );
 
-      // Accept a full image URL or a storage object path.
       setPhotoFailed(false);
       if (person.photo_path) {
         const storedPhoto = String(person.photo_path).trim();
@@ -542,10 +548,6 @@ export default function TeacherDetailsScreen() {
             .from("staff-photos")
             .createSignedUrl(objectPath, 3600);
           if (photoError) {
-            console.warn(
-              "Teacher photo could not be loaded:",
-              photoError.message,
-            );
             setPhotoUrl(null);
           } else {
             setPhotoUrl(signed?.signedUrl ?? null);
@@ -581,7 +583,6 @@ export default function TeacherDetailsScreen() {
 
       setAttendance(mapped);
 
-      // Load salary adjustments (additions & deductions) for this month
       const { data: adjustmentRows, error: adjustmentError } = await supabase
         .from("staff_salary_adjustments")
         .select(
@@ -615,7 +616,6 @@ export default function TeacherDetailsScreen() {
       const loadedPayouts = (payoutRows ?? []) as Payout[];
       setPayouts(loadedPayouts);
 
-      // Proof images are stored in a private bucket, so create short-lived signed URLs.
       const proofEntries = await Promise.all(
         loadedPayouts
           .filter((payout) => payout.proof_image_path)
@@ -625,10 +625,6 @@ export default function TeacherDetailsScreen() {
               .createSignedUrl(payout.proof_image_path!, 3600);
 
             if (signedError) {
-              console.warn(
-                `Payment proof could not be loaded for payout ${payout.id}:`,
-                signedError.message,
-              );
               return [payout.id, ""] as const;
             }
 
@@ -655,6 +651,55 @@ export default function TeacherDetailsScreen() {
       void load();
     }, [load]),
   );
+
+  // Update teacher active/inactive status in Supabase
+  const updateTeacherStatus = async (nextStatus: StaffStatus) => {
+    if (!staff || updatingStatus) return;
+    setUpdatingStatus(true);
+
+    try {
+      const { data, error } = await supabase
+        .from("institute_staff")
+        .update({ status: nextStatus })
+        .eq("id", staff.id)
+        .eq("institute_id", staff.institute_id)
+        .select("id,status")
+        .single();
+
+      if (error) throw error;
+
+      setStaff((current) =>
+        current ? { ...current, status: data?.status ?? nextStatus } : current,
+      );
+      setStatusSheet(false);
+
+      showAlert(
+        nextStatus === "active" ? "Teacher Activated" : "Teacher Deactivated",
+        nextStatus === "active"
+          ? `${staff.full_name} is now active and visible in daily attendance and active faculty lists.`
+          : `${staff.full_name} has been marked inactive. Historical records and payouts remain preserved.`,
+        "success",
+      );
+    } catch (error: any) {
+      setStatusSheet(false);
+      showAlert(
+        "Could not update status",
+        error?.message ?? "Please check your permissions and try again.",
+        "error",
+      );
+    } finally {
+      setUpdatingStatus(false);
+    }
+  };
+
+  const handleStatusSwitchPress = (value: boolean) => {
+    const targetStatus: StaffStatus = value ? "active" : "inactive";
+    if (targetStatus === "inactive") {
+      setStatusSheet(true);
+    } else {
+      void updateTeacherStatus("active");
+    }
+  };
 
   const daysInMonth = new Date(
     month.getFullYear(),
@@ -738,7 +783,6 @@ export default function TeacherDetailsScreen() {
 
   const netAdjustments = totalAdditions - totalDeductions;
 
-  // Open the attendance bottom sheet with the saved selection.
   const openAttendance = (date: string) => {
     const row = attendance[date];
 
@@ -765,7 +809,6 @@ export default function TeacherDetailsScreen() {
     );
   };
 
-  // Absent and Holiday are exclusive and clear all sessions.
   const chooseExclusiveStatus = (status: "absent" | "holiday") => {
     setStatusChoice((current) => (current === status ? null : status));
     setSessionChoices([]);
@@ -961,7 +1004,6 @@ export default function TeacherDetailsScreen() {
             0,
           ).getDate();
 
-      // Re-resolve fresh logo & stamp signed URLs from database so receipt always displays them
       const [branding, seqResult, attResult, adjResult] = await Promise.all([
         loadInstituteBranding(staff.institute_id),
         supabase
@@ -985,7 +1027,6 @@ export default function TeacherDetailsScreen() {
           .eq("period_start", pStart),
       ]);
 
-      // Sequential receipt number starting at GDA-0001
       let receiptNo = formatReceiptNumber(1);
       if (!seqResult.error && Array.isArray(seqResult.data)) {
         const idx = seqResult.data.findIndex(
@@ -994,7 +1035,6 @@ export default function TeacherDetailsScreen() {
         receiptNo = formatReceiptNumber(idx >= 0 ? idx + 1 : 1);
       }
 
-      // Attendance & base earned salary for that payout period
       let present = 0;
       let absent = 0;
       let holiday = 0;
@@ -1014,7 +1054,9 @@ export default function TeacherDetailsScreen() {
               periodEarnedBase += Number(staff.salary_amount);
             } else {
               periodEarnedBase +=
-                daysInPeriod > 0 ? Number(staff.salary_amount) / daysInPeriod : 0;
+                daysInPeriod > 0
+                  ? Number(staff.salary_amount) / daysInPeriod
+                  : 0;
             }
           } else if (row.status === "absent") {
             absent += 1;
@@ -1024,7 +1066,6 @@ export default function TeacherDetailsScreen() {
         }
       }
 
-      // Additions & deductions for that period
       let periodAdditions = 0;
       let periodDeductions = 0;
       if (!adjResult.error && Array.isArray(adjResult.data)) {
@@ -1218,7 +1259,7 @@ export default function TeacherDetailsScreen() {
           showsVerticalScrollIndicator={false}
         >
           <LinearGradient
-            colors={[PURPLE, PURPLE_DARK, PURPLE_BRIGHT]}
+            colors={HEADER_GRADIENT}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={styles.hero}
@@ -1262,7 +1303,7 @@ export default function TeacherDetailsScreen() {
     return (
       <View style={[styles.screen, styles.loading]}>
         <StatusBar barStyle="light-content" backgroundColor={PURPLE_DARK} />
-        <Feather name="alert-circle" size={38} color={PURPLE} />
+        <Ionicons name="alert-circle-outline" size={44} color={PURPLE} />
         <Text style={styles.emptyTitle}>Teacher details unavailable</Text>
         <Text style={styles.muted}>
           Go back and try opening this teacher again.
@@ -1277,35 +1318,62 @@ export default function TeacherDetailsScreen() {
 
   return (
     <View style={styles.screen}>
-      <StatusBar barStyle="light-content" backgroundColor={PURPLE_DARK} />
+      <StatusBar
+        barStyle="light-content"
+        backgroundColor={isActive ? PURPLE_DARK : "#2D283E"}
+      />
 
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.page}
       >
         <LinearGradient
-          colors={[PURPLE, PURPLE_DARK, PURPLE_BRIGHT]}
+          colors={isActive ? HEADER_GRADIENT : INACTIVE_GRADIENT}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={styles.hero}
         >
           <View style={styles.toolbar}>
-            <Pressable style={styles.iconButton} onPress={() => router.back()}>
-              <Feather name="arrow-left" size={22} color={WHITE} />
+            <Pressable
+              style={styles.iconButton}
+              onPress={() => router.back()}
+              accessibilityLabel="Go back"
+            >
+              <Ionicons name="arrow-back" size={20} color={WHITE} />
             </Pressable>
 
             <View style={styles.toolbarRight}>
               <Pressable
-                style={styles.iconButton}
+                style={[
+                  styles.heroStatusButton,
+                  isActive
+                    ? styles.heroStatusButtonActive
+                    : styles.heroStatusButtonInactive,
+                ]}
                 onPress={() =>
-                  showAlert(
-                    "Export attendance",
-                    "Connect your PDF export workflow here to download attendance.",
-                    "info",
-                  )
+                  isActive
+                    ? setStatusSheet(true)
+                    : void updateTeacherStatus("active")
+                }
+                disabled={updatingStatus}
+                accessibilityLabel={
+                  isActive ? "Deactivate teacher" : "Activate teacher"
                 }
               >
-                <Feather name="download" size={19} color={WHITE} />
+                {updatingStatus ? (
+                  <ActivityIndicator size="small" color={WHITE} />
+                ) : (
+                  <>
+                    <Ionicons
+                      name={isActive ? "checkmark-circle" : "pause-circle"}
+                      size={15}
+                      color={isActive ? "#6EE7B7" : "#FCD34D"}
+                    />
+                    <Text style={styles.heroStatusText}>
+                      {isActive ? "Active" : "Inactive"}
+                    </Text>
+                  </>
+                )}
               </Pressable>
 
               <Pressable
@@ -1316,45 +1384,58 @@ export default function TeacherDetailsScreen() {
                     params: { id: staff.id },
                   })
                 }
+                accessibilityLabel="Edit teacher"
               >
-                <Feather name="edit-2" size={19} color={WHITE} />
+                <Feather name="edit-2" size={18} color={WHITE} />
               </Pressable>
 
               <Pressable
                 style={styles.iconButton}
                 onPress={() => setDeleteSheet(true)}
+                accessibilityLabel="Delete teacher"
               >
-                <Feather name="trash-2" size={19} color={WHITE} />
+                <Feather name="trash-2" size={18} color={WHITE} />
               </Pressable>
             </View>
           </View>
 
           <View style={styles.personRow}>
-            {photoUrl && !photoFailed ? (
-              <Image
-                source={{ uri: photoUrl }}
-                style={styles.avatar}
-                onError={() => setPhotoFailed(true)}
+            <View style={styles.avatarWrap}>
+              {photoUrl && !photoFailed ? (
+                <Image
+                  source={{ uri: photoUrl }}
+                  style={[styles.avatar, !isActive && styles.avatarInactive]}
+                  onError={() => setPhotoFailed(true)}
+                />
+              ) : (
+                <View style={[styles.avatar, styles.avatarFallback]}>
+                  <Text style={styles.avatarInitial}>
+                    {staff.full_name.trim().charAt(0).toUpperCase() || "T"}
+                  </Text>
+                </View>
+              )}
+              <View
+                style={[
+                  styles.statusIndicatorDot,
+                  { backgroundColor: isActive ? "#10B981" : "#F59E0B" },
+                ]}
               />
-            ) : (
-              <View style={[styles.avatar, styles.avatarFallback]}>
-                <Text style={styles.avatarInitial}>
-                  {staff.full_name.trim().charAt(0).toUpperCase() || "T"}
-                </Text>
-              </View>
-            )}
+            </View>
 
             <View style={{ flex: 1 }}>
-              <View style={styles.rolePill}>
-                <Text style={styles.rolePillText}>
-                  {titleCase(staff.staff_type)} · Coaching Staff
-                </Text>
+              <View style={styles.pillsRow}>
+                <View style={styles.rolePill}>
+                  <Ionicons name="school-outline" size={11} color={GOLD} />
+                  <Text style={styles.rolePillText}>
+                    {titleCase(staff.staff_type)} · Coaching Staff
+                  </Text>
+                </View>
               </View>
               <Text style={styles.personName} numberOfLines={2}>
                 {staff.full_name}
               </Text>
               <View style={styles.phoneBadge}>
-                <Feather name="phone" size={12} color={GOLD} />
+                <Ionicons name="call-outline" size={13} color={GOLD} />
                 <Text style={styles.personMeta}>
                   {staff.phone ? `+91 ${staff.phone}` : "No phone number"}
                 </Text>
@@ -1379,7 +1460,7 @@ export default function TeacherDetailsScreen() {
                 );
               }}
             >
-              <Feather name="message-circle" size={18} color={GREEN_UI} />
+              <Ionicons name="logo-whatsapp" size={18} color={GREEN_UI} />
               <Text style={styles.whatsappText}>WhatsApp</Text>
             </Pressable>
 
@@ -1397,17 +1478,102 @@ export default function TeacherDetailsScreen() {
                 }
               }}
             >
-              <Feather name="phone" size={18} color={WHITE} />
+              <Ionicons name="call" size={17} color={WHITE} />
               <Text style={styles.callText}>Call Now</Text>
             </Pressable>
           </View>
         </LinearGradient>
 
+        {/* Inactive Notice Banner */}
+        {!isActive && (
+          <View style={styles.inactiveBanner}>
+            <View style={styles.inactiveBannerIcon}>
+              <Ionicons name="pause-circle" size={20} color={AMBER_UI} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.inactiveBannerTitle}>
+                Teacher Account is Inactive
+              </Text>
+              <Text style={styles.inactiveBannerSub}>
+                Excluded from active daily rosters. Past attendance & payouts
+                are retained.
+              </Text>
+            </View>
+            <Pressable
+              style={styles.reactivatePill}
+              onPress={() => void updateTeacherStatus("active")}
+              disabled={updatingStatus}
+            >
+              <Text style={styles.reactivatePillText}>Activate</Text>
+            </Pressable>
+          </View>
+        )}
+
+        {/* Admin Account Status Control Card */}
+        <View style={styles.card}>
+          <View style={styles.statusControlRow}>
+            <View
+              style={[
+                styles.statusCardIcon,
+                { backgroundColor: isActive ? "#E6F8EE" : "#FEF3C7" },
+              ]}
+            >
+              <Ionicons
+                name={isActive ? "shield-checkmark" : "person-remove-outline"}
+                size={20}
+                color={isActive ? GREEN_UI : AMBER_UI}
+              />
+            </View>
+
+            <View style={{ flex: 1 }}>
+              <View style={styles.statusTitleRow}>
+                <Text style={styles.autoTitleNoMargin}>Employment Status</Text>
+                <View
+                  style={[
+                    styles.statusTag,
+                    {
+                      backgroundColor: isActive ? GREEN_BG : AMBER_BG,
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.statusTagDot,
+                      { backgroundColor: isActive ? GREEN : AMBER },
+                    ]}
+                  />
+                  <Text
+                    style={[
+                      styles.statusTagText,
+                      { color: isActive ? GREEN_UI : AMBER_UI },
+                    ]}
+                  >
+                    {isActive ? "ACTIVE" : "INACTIVE"}
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.muted}>
+                {isActive
+                  ? "Active in daily attendance & faculty roster"
+                  : "Paused from active roster without deleting data"}
+              </Text>
+            </View>
+
+            <Switch
+              value={isActive}
+              disabled={updatingStatus}
+              onValueChange={handleStatusSwitchPress}
+              trackColor={{ false: "#D1D5DB", true: GREEN_UI }}
+              thumbColor={WHITE}
+            />
+          </View>
+        </View>
+
         {/* Assigned Subjects Card */}
         <View style={styles.card}>
           <View style={styles.assignedHeader}>
             <View style={styles.assignedHeaderIcon}>
-              <Feather name="book-open" size={18} color={PURPLE} />
+              <Ionicons name="book-outline" size={19} color={PURPLE} />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.assignedHeading}>Assigned Subjects</Text>
@@ -1424,7 +1590,7 @@ export default function TeacherDetailsScreen() {
 
           {subjectAssignments.length === 0 ? (
             <View style={styles.noAssignedSubjects}>
-              <Feather name="book" size={18} color={MUTED} />
+              <Ionicons name="library-outline" size={18} color={MUTED} />
               <Text style={styles.noAssignedSubjectsText}>
                 No subjects assigned to this teacher yet.
               </Text>
@@ -1453,7 +1619,7 @@ export default function TeacherDetailsScreen() {
                   <View key={classItem.id} style={styles.assignedClassCard}>
                     <View style={styles.assignedClassHeader}>
                       <View style={styles.assignedClassIcon}>
-                        <Feather name="layers" size={16} color={WHITE} />
+                        <Ionicons name="layers-outline" size={16} color={WHITE} />
                       </View>
                       <View style={{ flex: 1 }}>
                         <Text style={styles.assignedClassName}>
@@ -1473,6 +1639,11 @@ export default function TeacherDetailsScreen() {
                           key={subject.id}
                           style={styles.assignedSubjectCard}
                         >
+                          <Ionicons
+                            name="bookmark-outline"
+                            size={11}
+                            color={PURPLE}
+                          />
                           <Text style={styles.assignedSubjectName}>
                             {subject.name}
                           </Text>
@@ -1504,6 +1675,7 @@ export default function TeacherDetailsScreen() {
               </Text>
             </View>
             <View style={styles.salaryTypeBadge}>
+              <Ionicons name="cash-outline" size={13} color={PURPLE} />
               <Text style={styles.salaryTypeBadgeText}>
                 {staff.salary_type.toUpperCase()}
               </Text>
@@ -1541,7 +1713,7 @@ export default function TeacherDetailsScreen() {
                 setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))
               }
             >
-              <Feather name="chevron-left" size={20} color={NAVY} />
+              <Ionicons name="chevron-back" size={19} color={NAVY} />
             </Pressable>
 
             <View style={styles.monthTitleWrap}>
@@ -1549,8 +1721,9 @@ export default function TeacherDetailsScreen() {
                 onPress={() => setYearPicker(true)}
                 style={styles.yearTitleButton}
               >
+                <Ionicons name="calendar-outline" size={15} color={PURPLE} />
                 <Text style={styles.monthTitle}>{monthLabel(month)}</Text>
-                <Feather name="chevron-down" size={16} color={PURPLE} />
+                <Ionicons name="chevron-down" size={15} color={PURPLE} />
               </Pressable>
               <Text style={styles.monthSub}>
                 {presentCount} present · {absentCount} absent · {holidayCount}{" "}
@@ -1564,7 +1737,7 @@ export default function TeacherDetailsScreen() {
                 setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))
               }
             >
-              <Feather name="chevron-right" size={20} color={NAVY} />
+              <Ionicons name="chevron-forward" size={19} color={NAVY} />
             </Pressable>
           </View>
 
@@ -1722,13 +1895,18 @@ export default function TeacherDetailsScreen() {
         {/* Monthly Salary & Payout Card */}
         <View style={styles.card}>
           <View style={styles.salaryCardHeader}>
-            <View>
-              <Text style={styles.sectionTitleNoMargin}>
-                {monthLabel(month)} Salary
-              </Text>
-              <Text style={styles.assignedSubheading}>
-                Attendance earnings & payout summary
-              </Text>
+            <View style={styles.salaryHeaderLeft}>
+              <View style={styles.salaryHeaderIcon}>
+                <Ionicons name="wallet-outline" size={18} color={PURPLE} />
+              </View>
+              <View>
+                <Text style={styles.sectionTitleNoMargin}>
+                  {monthLabel(month)} Salary
+                </Text>
+                <Text style={styles.assignedSubheading}>
+                  Attendance earnings & payout summary
+                </Text>
+              </View>
             </View>
             <View style={styles.daysChip}>
               <Text style={styles.daysChipText}>{paidDays} days</Text>
@@ -1813,7 +1991,7 @@ export default function TeacherDetailsScreen() {
 
           <Pressable style={styles.primaryButton} onPress={recordPayout}>
             <View style={styles.primaryButtonInner}>
-              <Feather name="check-circle" size={18} color={GOLD} />
+              <Ionicons name="checkmark-circle" size={19} color={GOLD} />
               <Text style={styles.primaryButtonText}>Record Payout</Text>
             </View>
           </Pressable>
@@ -1822,15 +2000,20 @@ export default function TeacherDetailsScreen() {
         {/* Payment History Card */}
         <View style={styles.card}>
           <View style={styles.historyCardHeader}>
-            <Text style={styles.sectionTitleNoMargin}>Payment History</Text>
-            <Text style={styles.historyCountBadge}>
-              {payouts.length} {payouts.length === 1 ? "payout" : "payouts"}
-            </Text>
+            <View style={styles.salaryHeaderLeft}>
+              <View style={styles.salaryHeaderIcon}>
+                <Ionicons name="receipt-outline" size={18} color={PURPLE} />
+              </View>
+              <Text style={styles.sectionTitleNoMargin}>Payment History</Text>
+            </View>
+            <View style={styles.assignmentCount}>
+              <Text style={styles.assignmentCountText}>{payouts.length}</Text>
+            </View>
           </View>
 
           {payouts.length === 0 ? (
             <View style={styles.emptyHistoryBox}>
-              <Feather name="clock" size={24} color={MUTED} />
+              <Ionicons name="time-outline" size={26} color={MUTED} />
               <Text style={styles.muted}>No payouts recorded yet.</Text>
             </View>
           ) : (
@@ -1838,7 +2021,11 @@ export default function TeacherDetailsScreen() {
               <View key={payout.id} style={styles.payoutRow}>
                 <View style={styles.payoutTopRow}>
                   <View style={styles.payoutCheckIcon}>
-                    <Feather name="check-circle" size={17} color={GREEN_UI} />
+                    <Ionicons
+                      name="checkmark-circle"
+                      size={18}
+                      color={GREEN_UI}
+                    />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.payoutDate}>
@@ -1862,12 +2049,15 @@ export default function TeacherDetailsScreen() {
 
                 {!!payout.note && (
                   <View style={styles.payoutNoteBox}>
-                    <Feather name="file-text" size={12} color={PURPLE} />
+                    <Ionicons
+                      name="document-text-outline"
+                      size={13}
+                      color={PURPLE}
+                    />
                     <Text style={styles.payoutNoteText}>{payout.note}</Text>
                   </View>
                 )}
 
-                {/* Single Row: Proof Image, Receipt, Edit & Delete */}
                 <View style={styles.payoutFooterRow}>
                   <View style={styles.payoutProofSlot}>
                     {payout.proof_image_path ? (
@@ -1905,7 +2095,11 @@ export default function TeacherDetailsScreen() {
                         <ActivityIndicator size="small" color={PURPLE} />
                       ) : (
                         <>
-                          <Feather name="file-text" size={13} color={PURPLE} />
+                          <Ionicons
+                            name="receipt-outline"
+                            size={13}
+                            color={PURPLE}
+                          />
                           <Text style={styles.payoutReceiptText}>Receipt</Text>
                         </>
                       )}
@@ -1916,7 +2110,7 @@ export default function TeacherDetailsScreen() {
                       onPress={() => editPayout(payout)}
                       style={styles.payoutEditBtn}
                     >
-                      <Feather name="edit-2" size={13} color={NAVY} />
+                      <Feather name="edit-2" size={12} color={NAVY} />
                       <Text style={styles.payoutEditText}>Edit</Text>
                     </Pressable>
 
@@ -1925,7 +2119,7 @@ export default function TeacherDetailsScreen() {
                       onPress={() => deletePayout(payout)}
                       style={styles.payoutDeleteBtn}
                     >
-                      <Feather name="trash-2" size={13} color={RED_UI} />
+                      <Feather name="trash-2" size={12} color={RED_UI} />
                       <Text style={styles.payoutDeleteText}>Delete</Text>
                     </Pressable>
                   </View>
@@ -1936,7 +2130,7 @@ export default function TeacherDetailsScreen() {
         </View>
       </ScrollView>
 
-      {/* Official Professional Paid Salary Receipt Image Modal (Identical to RecordPayoutScreen) */}
+      {/* Official Professional Paid Salary Receipt Image Modal */}
       <Modal
         visible={Boolean(receiptData)}
         transparent
@@ -1950,13 +2144,11 @@ export default function TeacherDetailsScreen() {
           >
             {receiptData ? (
               <View style={styles.receiptModalWrapper}>
-                {/* Capturable Official Receipt Image Card */}
                 <View
                   ref={receiptViewRef}
                   collapsable={false}
                   style={styles.receiptCard}
                 >
-                  {/* Official Gradient Header with Dynamic Institute Logo from Database */}
                   <LinearGradient
                     colors={HEADER_GRADIENT}
                     start={{ x: 0, y: 0 }}
@@ -2024,25 +2216,23 @@ export default function TeacherDetailsScreen() {
                   </LinearGradient>
 
                   <View style={styles.receiptBody}>
-                    {/* Official PAID Seal + Salary Month */}
                     <View style={styles.paidStampRow}>
                       <View style={styles.paidStampBadge}>
-                        <Feather
-                          name="check-circle"
+                        <Ionicons
+                          name="checkmark-circle"
                           size={14}
                           color={GREEN}
                         />
                         <Text style={styles.paidStampText}>PAID</Text>
                       </View>
                       <View style={styles.receiptPeriodChip}>
-                        <Feather name="calendar" size={12} color={PURPLE} />
+                        <Ionicons name="calendar" size={12} color={PURPLE} />
                         <Text style={styles.receiptPeriodTag}>
                           {receiptData.monthTitle}
                         </Text>
                       </View>
                     </View>
 
-                    {/* Employee & Payment Info Box */}
                     <View style={styles.employeeInfoCard}>
                       <View style={styles.receiptDetailRow}>
                         <Text style={styles.receiptDetailLabel}>
@@ -2062,7 +2252,6 @@ export default function TeacherDetailsScreen() {
                       </View>
                     </View>
 
-                    {/* Attendance Summary Grid: Present, Absent, Holiday */}
                     <Text style={styles.receiptSectionHeading}>
                       ATTENDANCE SUMMARY ({receiptData.monthTitle.toUpperCase()})
                     </Text>
@@ -2127,7 +2316,6 @@ export default function TeacherDetailsScreen() {
                       </View>
                     </View>
 
-                    {/* Earnings & Deductions Breakdown */}
                     <Text style={styles.receiptSectionHeading}>
                       EARNINGS & PAYOUT BREAKDOWN
                     </Text>
@@ -2202,10 +2390,13 @@ export default function TeacherDetailsScreen() {
                       </View>
                     )}
 
-                    {/* Bottom Footer: Verification Badge & Square Institute Stamp */}
                     <View style={styles.receiptSignRow}>
                       <View style={styles.verifiedBadge}>
-                        <Feather name="shield" size={13} color={PURPLE} />
+                        <Ionicons
+                          name="shield-checkmark"
+                          size={13}
+                          color={PURPLE}
+                        />
                         <Text style={styles.verifiedText}>
                           Digitally Verified
                         </Text>
@@ -2231,7 +2422,6 @@ export default function TeacherDetailsScreen() {
                   </View>
                 </View>
 
-                {/* Receipt Action Buttons */}
                 <View style={styles.receiptActionsRow}>
                   <Pressable
                     style={styles.receiptShareBtn}
@@ -2242,7 +2432,11 @@ export default function TeacherDetailsScreen() {
                       <ActivityIndicator color={WHITE} size="small" />
                     ) : (
                       <>
-                        <Feather name="share-2" size={17} color={WHITE} />
+                        <Ionicons
+                          name="share-social-outline"
+                          size={18}
+                          color={WHITE}
+                        />
                         <Text style={styles.receiptShareText}>
                           Share / Save Receipt Image
                         </Text>
@@ -2254,7 +2448,7 @@ export default function TeacherDetailsScreen() {
                     style={styles.receiptDoneBtn}
                     onPress={() => setReceiptData(null)}
                   >
-                    <Feather name="check" size={17} color={PURPLE} />
+                    <Ionicons name="checkmark" size={18} color={PURPLE} />
                     <Text style={styles.receiptDoneText}>Done</Text>
                   </Pressable>
                 </View>
@@ -2282,7 +2476,7 @@ export default function TeacherDetailsScreen() {
               onPress={() => setProofPreviewUrl(null)}
               accessibilityLabel="Close payment proof"
             >
-              <Feather name="x" size={22} color={WHITE} />
+              <Ionicons name="close" size={22} color={WHITE} />
             </Pressable>
             {proofPreviewUrl ? (
               <Image
@@ -2342,7 +2536,7 @@ export default function TeacherDetailsScreen() {
                     {year}
                   </Text>
                   {month.getFullYear() === year && (
-                    <Feather name="check" size={18} color={WHITE} />
+                    <Ionicons name="checkmark" size={18} color={WHITE} />
                   )}
                 </Pressable>
               ))}
@@ -2377,7 +2571,7 @@ export default function TeacherDetailsScreen() {
               style={styles.sheetClose}
               onPress={() => setAttendanceSheet(false)}
             >
-              <Feather name="x" size={21} color={WHITE} />
+              <Ionicons name="close" size={21} color={WHITE} />
             </Pressable>
 
             <Text style={styles.sheetTitle}>
@@ -2507,6 +2701,68 @@ export default function TeacherDetailsScreen() {
         </View>
       </Modal>
 
+      {/* Mark Inactive Confirmation Bottom Sheet */}
+      <Modal
+        visible={statusSheet}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setStatusSheet(false)}
+      >
+        <View style={styles.sheetOverlay}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setStatusSheet(false)}
+          />
+
+          <View style={styles.deleteSheet}>
+            <View style={styles.sheetHandle} />
+
+            <View
+              style={[styles.deleteIcon, { backgroundColor: AMBER_BG }]}
+            >
+              <Ionicons name="pause-circle" size={28} color={AMBER_UI} />
+            </View>
+
+            <Text style={styles.deleteTitle}>
+              Mark {staff.full_name} inactive?
+            </Text>
+
+            <Text style={styles.deleteMessage}>
+              {staff.full_name} will be paused from active faculty lists and
+              daily attendance rosters. All attendance logs, subject history,
+              and salary payouts remain safely stored and you can reactivate
+              anytime.
+            </Text>
+
+            <Pressable
+              disabled={updatingStatus}
+              style={[
+                styles.deleteButton,
+                { backgroundColor: AMBER_UI },
+                updatingStatus && { opacity: 0.65 },
+              ]}
+              onPress={() => void updateTeacherStatus("inactive")}
+            >
+              {updatingStatus ? (
+                <View style={styles.deleteButtonInner}>
+                  <ActivityIndicator color={WHITE} />
+                  <Text style={styles.deleteButtonText}>Updating…</Text>
+                </View>
+              ) : (
+                <Text style={styles.deleteButtonText}>Mark as Inactive</Text>
+              )}
+            </Pressable>
+
+            <Pressable
+              style={styles.cancelButton}
+              onPress={() => setStatusSheet(false)}
+            >
+              <Text style={styles.cancelButtonText}>Cancel</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
       {/* Delete confirmation bottom sheet */}
       <Modal
         visible={deleteSheet}
@@ -2531,7 +2787,8 @@ export default function TeacherDetailsScreen() {
 
             <Text style={styles.deleteMessage}>
               This removes the staff record along with attendance, salary
-              adjustments, and payout records. This action cannot be undone.
+              adjustments, and payout records. Consider marking inactive
+              instead if you want to keep history.
             </Text>
 
             <Pressable
@@ -2634,7 +2891,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
   },
-  toolbarRight: { flexDirection: "row", gap: 9 },
+  toolbarRight: { flexDirection: "row", alignItems: "center", gap: 8 },
   iconButton: {
     width: 38,
     height: 38,
@@ -2645,11 +2902,39 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  heroStatusButton: {
+    height: 38,
+    paddingHorizontal: 11,
+    borderRadius: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    borderWidth: 1,
+  },
+  heroStatusButtonActive: {
+    backgroundColor: "rgba(16, 185, 129, 0.22)",
+    borderColor: "rgba(110, 231, 183, 0.45)",
+  },
+  heroStatusButtonInactive: {
+    backgroundColor: "rgba(245, 158, 11, 0.24)",
+    borderColor: "rgba(252, 211, 77, 0.45)",
+  },
+  heroStatusText: {
+    color: WHITE,
+    fontSize: 12,
+    fontWeight: "800",
+    letterSpacing: 0.2,
+  },
   personRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 15,
     marginTop: 16,
+  },
+  avatarWrap: {
+    position: "relative",
+    width: 86,
+    height: 86,
   },
   avatar: {
     width: 86,
@@ -2659,19 +2944,40 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.3)",
     backgroundColor: "rgba(255,255,255,0.16)",
   },
+  avatarInactive: {
+    opacity: 0.78,
+  },
+  statusIndicatorDot: {
+    position: "absolute",
+    right: -2,
+    bottom: -2,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 2.5,
+    borderColor: WHITE,
+  },
   avatarFallback: { alignItems: "center", justifyContent: "center" },
   avatarInitial: {
     fontSize: 34,
     fontWeight: "900",
     color: WHITE,
   },
+  pillsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 6,
+    marginBottom: 5,
+  },
   rolePill: {
-    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
     backgroundColor: "rgba(255,255,255,0.16)",
     paddingHorizontal: 9,
-    paddingVertical: 3,
+    paddingVertical: 3.5,
     borderRadius: 8,
-    marginBottom: 5,
   },
   rolePillText: {
     color: GOLD,
@@ -2713,6 +3019,49 @@ const styles = StyleSheet.create({
   },
   callText: { fontSize: 14, fontWeight: "800", color: WHITE },
 
+  inactiveBanner: {
+    marginHorizontal: 16,
+    marginTop: 15,
+    padding: 13,
+    borderRadius: 18,
+    backgroundColor: "#FFFBEB",
+    borderWidth: 1,
+    borderColor: "#FDE68A",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 11,
+  },
+  inactiveBannerIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: AMBER_BG,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  inactiveBannerTitle: {
+    fontSize: 13,
+    fontWeight: "800",
+    color: "#92400E",
+  },
+  inactiveBannerSub: {
+    fontSize: 11,
+    color: "#B45309",
+    marginTop: 2,
+    lineHeight: 15,
+  },
+  reactivatePill: {
+    backgroundColor: AMBER_UI,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  reactivatePillText: {
+    color: WHITE,
+    fontSize: 11.5,
+    fontWeight: "800",
+  },
+
   card: {
     marginHorizontal: 16,
     marginTop: 15,
@@ -2727,6 +3076,48 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.04,
     shadowRadius: 8,
   },
+  statusControlRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  statusCardIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 13,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  statusTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginBottom: 3,
+  },
+  autoTitleNoMargin: {
+    fontSize: 14,
+    fontWeight: "800",
+    color: NAVY,
+  },
+  statusTag: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 2.5,
+    borderRadius: 7,
+  },
+  statusTagDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  statusTagText: {
+    fontSize: 9.5,
+    fontWeight: "900",
+    letterSpacing: 0.5,
+  },
+
   assignedHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -2802,7 +3193,10 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   assignedSubjectCard: {
-    paddingHorizontal: 11,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 9,
     borderWidth: 1,
@@ -2839,6 +3233,9 @@ const styles = StyleSheet.create({
     color: MUTED,
   },
   salaryTypeBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
     backgroundColor: "#F3EDFF",
     paddingHorizontal: 10,
     paddingVertical: 5,
@@ -2958,6 +3355,19 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     marginBottom: 14,
   },
+  salaryHeaderLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  salaryHeaderIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    backgroundColor: "#F0E9FF",
+    alignItems: "center",
+    justifyContent: "center",
+  },
   daysChip: {
     backgroundColor: "#F3EDFF",
     paddingHorizontal: 10,
@@ -3051,11 +3461,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     marginBottom: 12,
-  },
-  historyCountBadge: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: MUTED,
   },
   emptyHistoryBox: {
     alignItems: "center",
@@ -3230,7 +3635,7 @@ const styles = StyleSheet.create({
     paddingTop: 10,
   },
 
-  /* Official Paid Receipt Image Card (Identical to RecordPayoutScreen) */
+  /* Official Paid Receipt Image Card */
   receiptOverlay: {
     flex: 1,
     backgroundColor: "rgba(31, 41, 55, 0.76)",

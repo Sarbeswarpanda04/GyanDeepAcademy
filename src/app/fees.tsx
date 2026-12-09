@@ -16,7 +16,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { Feather } from "@expo/vector-icons";
+import { Feather, Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import ViewShot from "react-native-view-shot";
 import * as Sharing from "expo-sharing";
@@ -27,18 +27,22 @@ import { supabase } from "../lib/supabase";
 import FloatingTabBar from "../components/FloatingTabBar";
 import AppAlert from "../components/AppAlert";
 
-const NAVY = "#351078";
-const GOLD = "#E9D8FF";
-const PURPLE = "#611CD0";
-const PURPLE_DARK = "#44109D";
-const PURPLE_BRIGHT = "#4C02F7";
-const BG = "#F5F2FF";
+const ACCENT_GRADIENT = ["#DB2777", "#6D1ED4"] as const;
+const NAVY = "#2E1065";
+const PURPLE = "#6D1ED4";
+const PURPLE_DARK = "#4C1D95";
+const PURPLE_SOFT = "#F3E8FF";
+const PINK = "#DB2777";
+const PINK_SOFT = "#FCE7F3";
+const GOLD = "#FCE7F3";
+const BG = "#FAF7FF";
 const WHITE = "#FFFFFF";
-const MUTED = "#7C899D";
-const GREEN = "#188653";
-const RED = "#D54848";
-const AMBER = "#B7791F";
-const BORDER = "#E9E2F7";
+const MUTED = "#6B6480";
+const GREEN = "#15803D";
+const RED = "#DC2626";
+const AMBER = "#D97706";
+const BORDER = "#ECE3FA";
+const HEADER_GRADIENT = ["#D93877", "#8B1EC4", PURPLE_DARK] as const;
 
 type Frequency =
   | "monthly"
@@ -56,6 +60,7 @@ type Student = {
   class_id: string;
   admission_date: string;
   status: string;
+  resolved_photo_url?: string | null;
 };
 
 type ClassItem = {
@@ -108,7 +113,7 @@ type FeeRow = {
   payments: Payment[];
 };
 
-type IconName = React.ComponentProps<typeof Feather>["name"];
+type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
 
 const money = (value: number) =>
   `₹${Math.max(0, value).toLocaleString("en-IN", {
@@ -166,10 +171,6 @@ function monthlyPeriodLabel(start: Date, end: Date) {
   });
 }
 
-/**
- * Generates fee periods using billing_day and admission_date.
- * Payments are matched to exact period start/end dates.
- */
 function getBillingPeriods(
   fee: FeeSetting,
   student: Student,
@@ -209,8 +210,6 @@ function getBillingPeriods(
     billingDay,
   );
 
-  // If admission happens after that month's billing day,
-  // the first scheduled due date is the next cycle.
   if (due < admission) {
     due = addBillingMonths(due, interval);
   }
@@ -219,7 +218,6 @@ function getBillingPeriods(
   const periods: BillingPeriod[] = [];
   let guard = 0;
 
-  // Only generate periods that are due or current.
   while (due <= today && guard < 240) {
     periods.push({
       start: dateOnly(periodStart),
@@ -238,7 +236,6 @@ function getBillingPeriods(
     guard++;
   }
 
-  // Include the next future period for the Upcoming filter.
   if (guard < 240) {
     periods.push({
       start: dateOnly(periodStart),
@@ -265,6 +262,73 @@ function getStatus(
   return dueDate > today ? "Upcoming" : "Unpaid";
 }
 
+function StudentAvatar({
+  name,
+  photoUrl,
+  size = 50,
+  radius = 16,
+  showVerifiedDot = false,
+}: {
+  name?: string | null;
+  photoUrl?: string | null;
+  size?: number;
+  radius?: number;
+  showVerifiedDot?: boolean;
+}) {
+  const [failed, setFailed] = useState(false);
+  const initial = (name || "S").trim().charAt(0).toUpperCase() || "S";
+  const hasPhoto = Boolean(photoUrl) && !failed;
+
+  return (
+    <View style={{ width: size, height: size }}>
+      {hasPhoto ? (
+        <View
+          style={[
+            styles.avatarPhotoFrame,
+            { width: size, height: size, borderRadius: radius },
+          ]}
+        >
+          <Image
+            source={{ uri: photoUrl! }}
+            style={{
+              width: size - 4,
+              height: size - 4,
+              borderRadius: Math.max(8, radius - 2),
+            }}
+            resizeMode="cover"
+            onError={() => setFailed(true)}
+          />
+        </View>
+      ) : (
+        <LinearGradient
+          colors={ACCENT_GRADIENT}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={[
+            styles.avatar,
+            { width: size, height: size, borderRadius: radius },
+          ]}
+        >
+          <Text
+            style={[
+              styles.avatarText,
+              { fontSize: Math.round(size * 0.38) },
+            ]}
+          >
+            {initial}
+          </Text>
+        </LinearGradient>
+      )}
+
+      {showVerifiedDot && (
+        <View style={styles.avatarVerifiedBadge}>
+          <Ionicons name="checkmark" size={10} color={WHITE} />
+        </View>
+      )}
+    </View>
+  );
+}
+
 export default function FeesScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -274,6 +338,7 @@ export default function FeesScreen() {
   const [instituteId, setInstituteId] = useState("");
   const [instituteName, setInstituteName] = useState("GyanDeep Academy");
   const [instituteLogoUrl, setInstituteLogoUrl] = useState<string | null>(null);
+  const [logoLoadFailed, setLogoLoadFailed] = useState(false);
   const receiptViewRef = React.useRef<React.ElementRef<typeof ViewShot> | null>(
     null,
   );
@@ -369,6 +434,74 @@ export default function FeesScreen() {
   } | null>(null);
   const [showReceipt, setShowReceipt] = useState(false);
 
+  const resolveStorageImageUrl = async (
+    rawValue: unknown,
+    buckets: string[],
+  ): Promise<string | null> => {
+    if (typeof rawValue !== "string" || !rawValue.trim()) return null;
+    const trimmed = rawValue.trim();
+    if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith("data:")) {
+      return trimmed;
+    }
+
+    for (const bucket of buckets) {
+      const cleanPath = trimmed
+        .replace(new RegExp(`^${bucket}/`), "")
+        .replace(/^\/+/, "");
+      const { data: signed } = await supabase.storage
+        .from(bucket)
+        .createSignedUrl(cleanPath, 3600);
+      if (signed?.signedUrl) return signed.signedUrl;
+
+      const { data: pub } = supabase.storage
+        .from(bucket)
+        .getPublicUrl(cleanPath);
+      if (pub?.publicUrl) return pub.publicUrl;
+    }
+    return null;
+  };
+
+  const resolveStorageLogo = async (
+    inst: Record<string, any> | null,
+  ): Promise<string | null> => {
+    if (!inst) return null;
+    const raw =
+      inst.logo_url ||
+      inst.logo_path ||
+      inst.logo ||
+      inst.image_url ||
+      inst.branding_logo_url;
+    const buckets = [
+      inst.logo_bucket,
+      "institute-assets",
+      "institute-logos",
+      "logos",
+    ].filter(Boolean) as string[];
+    return resolveStorageImageUrl(raw, buckets);
+  };
+
+  const resolveStudentPhoto = async (
+    rawStudent: Record<string, any>,
+  ): Promise<string | null> => {
+    const raw =
+      rawStudent.photo_url ||
+      rawStudent.avatar_url ||
+      rawStudent.image_url ||
+      rawStudent.profile_photo_url ||
+      rawStudent.student_photo_url ||
+      rawStudent.photo_path ||
+      rawStudent.avatar ||
+      rawStudent.photo;
+    const buckets = [
+      rawStudent.photo_bucket,
+      "student-photos",
+      "students",
+      "avatars",
+      "institute-assets",
+    ].filter(Boolean) as string[];
+    return resolveStorageImageUrl(raw, buckets);
+  };
+
   const loadFees = useCallback(async () => {
     setErrorMessage("");
 
@@ -404,9 +537,7 @@ export default function FeesScreen() {
       ] = await Promise.all([
         supabase
           .from("institute_students")
-          .select(
-            "id, full_name, roll_number, father_name, phone, class_id, admission_date, status",
-          )
+          .select("*")
           .eq("institute_id", activeInstituteId)
           .eq("status", "active")
           .order("full_name"),
@@ -438,7 +569,21 @@ export default function FeesScreen() {
       if (feeError) throw feeError;
       if (paymentError) throw paymentError;
 
-      const studentList = (studentData ?? []) as Student[];
+      const rawStudents = (studentData ?? []) as Record<string, any>[];
+      const studentList: Student[] = await Promise.all(
+        rawStudents.map(async (item) => ({
+          id: item.id,
+          full_name: item.full_name,
+          roll_number: item.roll_number,
+          father_name: item.father_name ?? null,
+          phone: item.phone ?? null,
+          class_id: item.class_id,
+          admission_date: item.admission_date,
+          status: item.status,
+          resolved_photo_url: await resolveStudentPhoto(item),
+        })),
+      );
+
       const feeList = (feeData ?? []) as FeeSetting[];
       const paymentList = (paymentData ?? []) as Payment[];
 
@@ -448,18 +593,13 @@ export default function FeesScreen() {
       setHistory(paymentList);
 
       if (instituteData?.name) setInstituteName(instituteData.name);
-      const logoCandidate = [
-        instituteData?.logo_url,
-        instituteData?.logo_path,
-        instituteData?.logo,
-        instituteData?.image_url,
-        instituteData?.branding_logo_url,
-      ].find(
-        (value) => typeof value === "string" && /^https?:\/\//i.test(value),
+      const resolvedLogo = await resolveStorageLogo(
+        instituteData as Record<string, any> | null,
       );
-      setInstituteLogoUrl(
-        typeof logoCandidate === "string" ? logoCandidate : null,
-      );
+      if (resolvedLogo) {
+        setLogoLoadFailed(false);
+        setInstituteLogoUrl(resolvedLogo);
+      }
 
       const today = dateOnly(new Date());
       const nextRows: FeeRow[] = [];
@@ -1213,8 +1353,7 @@ export default function FeesScreen() {
         await Share.share({ message });
       }
     } catch (error: unknown) {
-      const message =
-        error instanceof Error ? error.message : String(error);
+      const message = error instanceof Error ? error.message : String(error);
 
       if (/cancel|dismiss/i.test(message)) return;
 
@@ -1244,8 +1383,7 @@ export default function FeesScreen() {
         await Share.share({ message: buildReceiptMessage() });
       }
     } catch (error: unknown) {
-      const message =
-        error instanceof Error ? error.message : String(error);
+      const message = error instanceof Error ? error.message : String(error);
 
       if (/cancel|dismiss/i.test(message)) return;
 
@@ -1262,35 +1400,49 @@ export default function FeesScreen() {
   const renderSummary = (
     title: string,
     value: string,
-    icon: IconName,
-    color: string,
+    icon: IoniconName,
+    accent: string,
+    bgTint: string,
   ) => (
-    <View style={styles.summaryCard}>
-      <View style={[styles.summaryIcon, { backgroundColor: `${color}15` }]}>
-        <Feather name={icon} size={18} color={color} />
+    <View style={[styles.summaryCard, { borderLeftColor: accent }]}>
+      <View style={styles.summaryTopRow}>
+        <Text style={styles.summaryLabel} numberOfLines={1}>
+          {title}
+        </Text>
+        <View style={[styles.summaryIcon, { backgroundColor: bgTint }]}>
+          <Ionicons name={icon} size={15} color={accent} />
+        </View>
       </View>
-      <Text style={styles.summaryLabel}>{title}</Text>
-      <Text style={styles.summaryValue}>{value}</Text>
+      <Text style={styles.summaryValue} numberOfLines={1} adjustsFontSizeToFit>
+        {value}
+      </Text>
     </View>
   );
 
   const renderFeeRow = ({ item }: { item: FeeRow }) => {
     const color =
-      item.status === "Paid" ? GREEN : item.status === "Unpaid" ? RED : AMBER;
+      item.status === "Paid" ? GREEN : item.status === "Unpaid" ? PINK : AMBER;
+    const badgeBg =
+      item.status === "Paid"
+        ? "#ECFDF5"
+        : item.status === "Unpaid"
+          ? PINK_SOFT
+          : "#FEF3C7";
     const studentClass = classNameById.get(item.student.class_id);
 
     return (
       <TouchableOpacity
-        activeOpacity={0.85}
+        activeOpacity={0.86}
         onPress={() => openStudent(item.student)}
         style={[styles.studentCard, { borderLeftColor: color }]}
       >
         <View style={styles.studentTop}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>
-              {item.student.full_name.trim().charAt(0).toUpperCase() || "S"}
-            </Text>
-          </View>
+          <StudentAvatar
+            name={item.student.full_name}
+            photoUrl={item.student.resolved_photo_url}
+            size={50}
+            radius={16}
+          />
 
           <View style={styles.studentInfo}>
             <Text style={styles.studentName} numberOfLines={1}>
@@ -1312,7 +1464,7 @@ export default function FeesScreen() {
             </Text>
           </View>
 
-          <View style={[styles.statusBadge, { backgroundColor: `${color}15` }]}>
+          <View style={[styles.statusBadge, { backgroundColor: badgeBg }]}>
             <View style={[styles.statusDot, { backgroundColor: color }]} />
             <Text style={[styles.statusText, { color }]}>{item.status}</Text>
           </View>
@@ -1336,7 +1488,7 @@ export default function FeesScreen() {
             <Text
               style={[
                 styles.amountValue,
-                { color: item.balance > 0 ? RED : MUTED },
+                { color: item.balance > 0 ? PINK : MUTED },
               ]}
             >
               {money(item.balance)}
@@ -1346,7 +1498,7 @@ export default function FeesScreen() {
 
         <View style={styles.cardBottom}>
           <View style={styles.periodPill}>
-            <Feather name="calendar" size={13} color={PURPLE} />
+            <Ionicons name="calendar-outline" size={13} color={PURPLE} />
             <Text style={styles.periodText} numberOfLines={1}>
               {item.period.label}
             </Text>
@@ -1354,11 +1506,18 @@ export default function FeesScreen() {
 
           {item.balance > 0 && canCollect ? (
             <TouchableOpacity
-              style={styles.collectButton}
+              activeOpacity={0.85}
               onPress={() => openPayment(item)}
             >
-              <Feather name="plus-circle" size={14} color={WHITE} />
-              <Text style={styles.collectButtonText}>Collect Fee</Text>
+              <LinearGradient
+                colors={ACCENT_GRADIENT}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={styles.collectButton}
+              >
+                <Ionicons name="add-circle-outline" size={14} color={WHITE} />
+                <Text style={styles.collectButtonText}>Collect Fee</Text>
+              </LinearGradient>
             </TouchableOpacity>
           ) : (
             <View
@@ -1366,12 +1525,12 @@ export default function FeesScreen() {
                 styles.paidLabel,
                 {
                   backgroundColor:
-                    item.balance <= 0 ? "#EBF9F1" : "#FEF7EC",
+                    item.balance <= 0 ? "#ECFDF5" : "#FEF3C7",
                 },
               ]}
             >
-              <Feather
-                name={item.balance <= 0 ? "check-circle" : "clock"}
+              <Ionicons
+                name={item.balance <= 0 ? "checkmark-circle" : "time-outline"}
                 size={13}
                 color={item.balance <= 0 ? GREEN : AMBER}
               />
@@ -1392,7 +1551,7 @@ export default function FeesScreen() {
             style={styles.reminderButton}
             onPress={() => sendReminder(item)}
           >
-            <Feather name="message-circle" size={15} color={GREEN} />
+            <Ionicons name="logo-whatsapp" size={15} color={GREEN} />
             <Text style={styles.reminderButtonText}>
               Send WhatsApp Reminder
             </Text>
@@ -1414,9 +1573,13 @@ export default function FeesScreen() {
     return (
       <View style={styles.historyCard}>
         <View style={styles.historyTopRow}>
-          <View style={styles.historyIcon}>
-            <Feather name="check-circle" size={19} color={GREEN} />
-          </View>
+          <StudentAvatar
+            name={student?.full_name}
+            photoUrl={student?.resolved_photo_url}
+            size={46}
+            radius={14}
+            showVerifiedDot
+          />
 
           <View style={styles.historyInfo}>
             <Text style={styles.studentName} numberOfLines={1}>
@@ -1448,14 +1611,14 @@ export default function FeesScreen() {
 
         <View style={styles.historyDetailsStrip}>
           <View style={styles.historyDetailItem}>
-            <Feather name="hash" size={12} color={PURPLE} />
+            <Ionicons name="receipt-outline" size={12} color={PINK} />
             <Text style={styles.receiptNumberBadgeText}>
               {item.receipt_number || item.id.slice(0, 8).toUpperCase()}
             </Text>
           </View>
 
           <View style={styles.historyDetailItem}>
-            <Feather name="calendar" size={12} color={MUTED} />
+            <Ionicons name="calendar-outline" size={12} color={PURPLE} />
             <Text style={styles.historyDetailText}>
               Paid {formatDate(item.payment_date)}
             </Text>
@@ -1463,7 +1626,7 @@ export default function FeesScreen() {
         </View>
 
         <View style={styles.historyPeriodLine}>
-          <Feather name="clock" size={12} color={MUTED} />
+          <Ionicons name="time-outline" size={12} color={MUTED} />
           <Text style={styles.historyPeriodText} numberOfLines={1}>
             Billing Period: {formatDate(item.billing_period_start)} –{" "}
             {formatDate(item.billing_period_end)}
@@ -1472,12 +1635,18 @@ export default function FeesScreen() {
 
         <View style={styles.historyActionBar}>
           <TouchableOpacity
-            style={styles.receiptActionButton}
             onPress={() => openHistoryReceipt(item)}
-            activeOpacity={0.8}
+            activeOpacity={0.85}
           >
-            <Feather name="file-text" size={14} color={WHITE} />
-            <Text style={styles.receiptActionText}>Receipt</Text>
+            <LinearGradient
+              colors={ACCENT_GRADIENT}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={styles.receiptActionButton}
+            >
+              <Ionicons name="document-text-outline" size={14} color={WHITE} />
+              <Text style={styles.receiptActionText}>Receipt</Text>
+            </LinearGradient>
           </TouchableOpacity>
 
           {canCollect && (
@@ -1488,7 +1657,7 @@ export default function FeesScreen() {
                 disabled={saving}
                 activeOpacity={0.8}
               >
-                <Feather name="edit-2" size={13} color={NAVY} />
+                <Feather name="edit-2" size={12} color={PURPLE} />
                 <Text style={styles.transactionEditText}>Edit</Text>
               </TouchableOpacity>
 
@@ -1498,7 +1667,7 @@ export default function FeesScreen() {
                 disabled={saving}
                 activeOpacity={0.8}
               >
-                <Feather name="trash-2" size={13} color={RED} />
+                <Feather name="trash-2" size={12} color={RED} />
                 <Text style={styles.transactionDeleteText}>Delete</Text>
               </TouchableOpacity>
             </View>
@@ -1510,21 +1679,34 @@ export default function FeesScreen() {
 
   return (
     <View style={styles.screen}>
-      <StatusBar barStyle="light-content" backgroundColor={PURPLE_DARK} />
+      <StatusBar barStyle="light-content" backgroundColor="#D93877" />
 
       <LinearGradient
-        colors={["#611CD0", "#44109D", "#4C02F7"]}
+        colors={HEADER_GRADIENT}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={styles.heroHeader}
       >
         <View style={styles.heroTopRow}>
           <View style={styles.heroBrand}>
-            <View style={styles.heroIcon}>
-              <Feather name="book-open" size={19} color="#FFFFFF" />
+            <View style={styles.heroLogoBox}>
+              {instituteLogoUrl && !logoLoadFailed ? (
+                <Image
+                  source={{ uri: instituteLogoUrl }}
+                  style={styles.heroLogoImage}
+                  resizeMode="contain"
+                  onError={() => setLogoLoadFailed(true)}
+                />
+              ) : (
+                <View style={styles.heroLogoFallback}>
+                  <Ionicons name="school" size={20} color={PURPLE} />
+                </View>
+              )}
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.heroEyebrow}>{instituteName}</Text>
+              <Text style={styles.heroEyebrow} numberOfLines={1}>
+                {instituteName}
+              </Text>
               <Text style={styles.heroTitle}>Fees Management</Text>
             </View>
           </View>
@@ -1533,25 +1715,31 @@ export default function FeesScreen() {
             onPress={refresh}
             activeOpacity={0.8}
             disabled={refreshing || loading}
+            accessibilityLabel="Refresh fees"
           >
             {refreshing || loading ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
+              <ActivityIndicator size="small" color={WHITE} />
             ) : (
-              <Feather name="refresh-cw" size={18} color="#FFFFFF" />
+              <Ionicons name="refresh" size={18} color={WHITE} />
             )}
           </TouchableOpacity>
         </View>
+
         <Text style={styles.heroSubtitle}>
           Track collections, pending dues and payment history
         </Text>
+
         <View style={styles.heroFooter}>
-          <View style={styles.heroFooterItem}>
-            <Feather name="users" size={13} color="#E9D8FF" />
+          <View style={styles.heroFooterChip}>
+            <Ionicons name="people" size={12} color="#FBCFE8" />
             <Text style={styles.heroFooterText}>{students.length} students</Text>
           </View>
-          <View style={styles.heroFooterDot} />
-          <View style={styles.heroFooterItem}>
-            <Feather name="shield" size={13} color="#E9D8FF" />
+          <View style={styles.heroFooterChip}>
+            <Ionicons
+              name={canCollect ? "shield-checkmark" : "eye-outline"}
+              size={12}
+              color="#FBCFE8"
+            />
             <Text style={styles.heroFooterText}>
               {canCollect ? "Collection enabled" : "View only"}
             </Text>
@@ -1564,7 +1752,7 @@ export default function FeesScreen() {
           style={styles.errorBanner}
           onPress={() => setErrorMessage("")}
         >
-          <Feather name="alert-circle" size={17} color={RED} />
+          <Ionicons name="alert-circle" size={17} color={RED} />
           <Text style={styles.errorText}>{errorMessage}</Text>
           <Feather name="x" size={16} color={RED} />
         </TouchableOpacity>
@@ -1575,49 +1763,74 @@ export default function FeesScreen() {
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={refresh} />
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={refresh}
+            tintColor={PINK}
+            colors={[PURPLE, PINK]}
+          />
         }
       >
         <View style={styles.summaryGrid}>
-          {renderSummary("Total fees", money(totals.due), "file-text", NAVY)}
+          {renderSummary(
+            "Total Fees",
+            money(totals.due),
+            "wallet-outline",
+            PURPLE,
+            PURPLE_SOFT,
+          )}
           {renderSummary(
             "Collected",
             money(totals.paid),
-            "check-circle",
+            "checkmark-circle-outline",
             GREEN,
+            "#DCFCE7",
           )}
-          {renderSummary("Pending", money(totals.pending), "clock", AMBER)}
-          {renderSummary("Overdue", money(totals.overdue), "alert-circle", RED)}
+          {renderSummary(
+            "Pending",
+            money(totals.pending),
+            "hourglass-outline",
+            AMBER,
+            "#FEF3C7",
+          )}
+          {renderSummary(
+            "Overdue",
+            money(totals.overdue),
+            "alert-circle-outline",
+            PINK,
+            PINK_SOFT,
+          )}
         </View>
 
         <View style={styles.tabRow}>
-          {(["Dues", "History"] as const).map((value) => (
-            <TouchableOpacity
-              key={value}
-              style={[styles.tab, activeTab === value && styles.activeTab]}
-              onPress={() => setActiveTab(value)}
-            >
-              <Feather
-                name={value === "Dues" ? "users" : "clock"}
-                size={16}
-                color={activeTab === value ? WHITE : MUTED}
-              />
-              <Text
-                style={[
-                  styles.tabText,
-                  activeTab === value && styles.activeTabText,
-                ]}
+          {(["Dues", "History"] as const).map((value) => {
+            const active = activeTab === value;
+            return (
+              <TouchableOpacity
+                key={value}
+                style={[styles.tab, active && styles.activeTab]}
+                onPress={() => setActiveTab(value)}
+                activeOpacity={0.85}
               >
-                {value === "Dues" ? "Student fees" : "Payment history"}
-              </Text>
-            </TouchableOpacity>
-          ))}
+                <Ionicons
+                  name={value === "Dues" ? "people-outline" : "receipt-outline"}
+                  size={15}
+                  color={active ? WHITE : MUTED}
+                />
+                <Text
+                  style={[styles.tabText, active && styles.activeTabText]}
+                >
+                  {value === "Dues" ? "Student Fees" : "Payment History"}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
         </View>
 
         {activeTab === "Dues" ? (
           <>
             <View style={styles.searchBox}>
-              <Feather name="search" size={18} color={MUTED} />
+              <Ionicons name="search-outline" size={17} color={PURPLE} />
               <TextInput
                 value={search}
                 onChangeText={setSearch}
@@ -1628,7 +1841,7 @@ export default function FeesScreen() {
               />
               {!!search && (
                 <TouchableOpacity onPress={() => setSearch("")}>
-                  <Feather name="x-circle" size={18} color={MUTED} />
+                  <Ionicons name="close-circle" size={18} color={MUTED} />
                 </TouchableOpacity>
               )}
             </View>
@@ -1689,7 +1902,7 @@ export default function FeesScreen() {
                   onPress={() => setStatusFilter(value)}
                   style={[
                     styles.filterChip,
-                    statusFilter === value && styles.filterChipActive,
+                    statusFilter === value && styles.filterChipActivePink,
                   ]}
                 >
                   <Text
@@ -1706,19 +1919,21 @@ export default function FeesScreen() {
 
             <View style={styles.listHeadingRow}>
               <Text style={styles.sectionHeading}>Student fee records</Text>
-              <Text style={styles.countText}>
-                {filteredRows.length} records
-              </Text>
+              <View style={styles.countBadge}>
+                <Text style={styles.countText}>
+                  {filteredRows.length} records
+                </Text>
+              </View>
             </View>
 
             {loading ? (
               <View style={styles.loadingBox}>
-                <ActivityIndicator size="large" color={NAVY} />
+                <ActivityIndicator size="large" color={PINK} />
                 <Text style={styles.emptyText}>Loading fees…</Text>
               </View>
             ) : filteredRows.length === 0 ? (
               <View style={styles.emptyCard}>
-                <Feather name="file-text" size={34} color={MUTED} />
+                <Ionicons name="document-text-outline" size={34} color={PINK} />
                 <Text style={styles.emptyTitle}>No fee records found</Text>
                 <Text style={styles.emptyText}>
                   Add a fee setting for a student, or change your filters.
@@ -1739,13 +1954,15 @@ export default function FeesScreen() {
           <>
             <View style={styles.listHeadingRow}>
               <Text style={styles.sectionHeading}>Recorded payments</Text>
-              <Text style={styles.countText}>{history.length} receipts</Text>
+              <View style={styles.countBadge}>
+                <Text style={styles.countText}>{history.length} receipts</Text>
+              </View>
             </View>
             {loading ? (
-              <ActivityIndicator size="large" color={NAVY} />
+              <ActivityIndicator size="large" color={PINK} />
             ) : history.length === 0 ? (
               <View style={styles.emptyCard}>
-                <Feather name="clock" size={34} color={MUTED} />
+                <Ionicons name="time-outline" size={34} color={PINK} />
                 <Text style={styles.emptyTitle}>No payments yet</Text>
                 <Text style={styles.emptyText}>
                   Collected payments will appear here.
@@ -1785,11 +2002,12 @@ export default function FeesScreen() {
           <View style={styles.sheetCard}>
             <View style={styles.sheetHandle} />
             <View style={styles.modalHeader}>
-              <View style={styles.avatar}>
-                <Text style={styles.avatarText}>
-                  {selectedStudent?.full_name.charAt(0).toUpperCase() || "S"}
-                </Text>
-              </View>
+              <StudentAvatar
+                name={selectedStudent?.full_name}
+                photoUrl={selectedStudent?.resolved_photo_url}
+                size={52}
+                radius={17}
+              />
               <View style={styles.studentInfo}>
                 <Text style={styles.modalTitle}>
                   {selectedStudent?.full_name}
@@ -1809,14 +2027,15 @@ export default function FeesScreen() {
                 style={styles.modalClose}
                 onPress={() => setShowStudentSheet(false)}
               >
-                <Feather name="x" size={20} color={NAVY} />
+                <Feather name="x" size={19} color={NAVY} />
               </TouchableOpacity>
             </View>
 
             <View style={styles.sheetActions}>
               {canCollect && (
                 <TouchableOpacity
-                  style={styles.primaryAction}
+                  style={{ flex: 1 }}
+                  activeOpacity={0.85}
                   onPress={() => {
                     const row = studentPeriods.find((r) => r.balance > 0);
                     if (row) openPayment(row);
@@ -1828,8 +2047,19 @@ export default function FeesScreen() {
                       );
                   }}
                 >
-                  <Feather name="check-circle" size={16} color={WHITE} />
-                  <Text style={styles.primaryActionText}>Collect money</Text>
+                  <LinearGradient
+                    colors={ACCENT_GRADIENT}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 0 }}
+                    style={styles.primaryAction}
+                  >
+                    <Ionicons
+                      name="checkmark-circle-outline"
+                      size={16}
+                      color={WHITE}
+                    />
+                    <Text style={styles.primaryActionText}>Collect money</Text>
+                  </LinearGradient>
                 </TouchableOpacity>
               )}
 
@@ -1838,7 +2068,7 @@ export default function FeesScreen() {
                   style={styles.secondaryAction}
                   onPress={() => openEdit(studentPeriods[0])}
                 >
-                  <Feather name="edit-3" size={16} color={NAVY} />
+                  <Feather name="edit-3" size={15} color={PURPLE} />
                   <Text style={styles.secondaryActionText}>Edit fee</Text>
                 </TouchableOpacity>
               )}
@@ -1854,7 +2084,7 @@ export default function FeesScreen() {
                   row.status === "Paid"
                     ? GREEN
                     : row.status === "Unpaid"
-                      ? RED
+                      ? PINK
                       : AMBER;
 
                 return (
@@ -1890,7 +2120,7 @@ export default function FeesScreen() {
                       <Text style={[styles.studentMeta, { color: GREEN }]}>
                         Paid {money(row.paid)}
                       </Text>
-                      <Text style={[styles.studentMeta, { color: RED }]}>
+                      <Text style={[styles.studentMeta, { color: PINK }]}>
                         Due {money(row.balance)}
                       </Text>
                     </View>
@@ -1909,8 +2139,8 @@ export default function FeesScreen() {
                           style={styles.smallSecondaryButton}
                           onPress={() => sendReminder(row)}
                         >
-                          <Feather
-                            name="message-circle"
+                          <Ionicons
+                            name="logo-whatsapp"
                             size={14}
                             color={GREEN}
                           />
@@ -1957,7 +2187,7 @@ export default function FeesScreen() {
                   onPress={() => setShowPayment(false)}
                   disabled={saving}
                 >
-                  <Feather name="x" size={20} color={NAVY} />
+                  <Feather name="x" size={19} color={NAVY} />
                 </TouchableOpacity>
               </View>
 
@@ -2020,17 +2250,17 @@ export default function FeesScreen() {
                       {
                         label: "Cash",
                         value: "cash",
-                        icon: "credit-card" as IconName,
+                        icon: "cash-outline" as IoniconName,
                       },
                       {
                         label: "UPI",
                         value: "upi",
-                        icon: "smartphone" as IconName,
+                        icon: "phone-portrait-outline" as IoniconName,
                       },
                       {
                         label: "Bank",
                         value: "bank_transfer",
-                        icon: "briefcase" as IconName,
+                        icon: "business-outline" as IoniconName,
                       },
                     ].map((item) => (
                       <TouchableOpacity
@@ -2042,10 +2272,10 @@ export default function FeesScreen() {
                         onPress={() => setMethod(item.value)}
                         disabled={saving}
                       >
-                        <Feather
+                        <Ionicons
                           name={item.icon}
-                          size={17}
-                          color={method === item.value ? GOLD : NAVY}
+                          size={16}
+                          color={method === item.value ? WHITE : PURPLE}
                         />
                         <Text
                           style={[
@@ -2071,20 +2301,32 @@ export default function FeesScreen() {
                   />
 
                   <TouchableOpacity
-                    style={[styles.submitButton, saving && { opacity: 0.6 }]}
+                    activeOpacity={0.85}
                     onPress={collectPayment}
                     disabled={saving}
+                    style={saving ? { opacity: 0.6 } : undefined}
                   >
-                    {saving ? (
-                      <ActivityIndicator color={WHITE} />
-                    ) : (
-                      <>
-                        <Feather name="check-circle" size={18} color={GOLD} />
-                        <Text style={styles.submitButtonText}>
-                          Confirm payment
-                        </Text>
-                      </>
-                    )}
+                    <LinearGradient
+                      colors={ACCENT_GRADIENT}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 0 }}
+                      style={styles.submitButton}
+                    >
+                      {saving ? (
+                        <ActivityIndicator color={WHITE} />
+                      ) : (
+                        <>
+                          <Ionicons
+                            name="checkmark-circle"
+                            size={18}
+                            color={WHITE}
+                          />
+                          <Text style={styles.submitButtonText}>
+                            Confirm payment
+                          </Text>
+                        </>
+                      )}
+                    </LinearGradient>
                   </TouchableOpacity>
                 </ScrollView>
               )}
@@ -2127,7 +2369,7 @@ export default function FeesScreen() {
                   onPress={() => setShowEditTransaction(false)}
                   disabled={saving}
                 >
-                  <Feather name="x" size={20} color={NAVY} />
+                  <Feather name="x" size={19} color={NAVY} />
                 </TouchableOpacity>
               </View>
 
@@ -2159,17 +2401,17 @@ export default function FeesScreen() {
                     {
                       label: "Cash",
                       value: "cash",
-                      icon: "credit-card" as IconName,
+                      icon: "cash-outline" as IoniconName,
                     },
                     {
                       label: "UPI",
                       value: "upi",
-                      icon: "smartphone" as IconName,
+                      icon: "phone-portrait-outline" as IoniconName,
                     },
                     {
                       label: "Bank",
                       value: "bank_transfer",
-                      icon: "briefcase" as IconName,
+                      icon: "business-outline" as IoniconName,
                     },
                   ].map((option) => (
                     <TouchableOpacity
@@ -2182,10 +2424,12 @@ export default function FeesScreen() {
                       onPress={() => setTransactionMethod(option.value)}
                       disabled={saving}
                     >
-                      <Feather
+                      <Ionicons
                         name={option.icon}
                         size={16}
-                        color={transactionMethod === option.value ? GOLD : NAVY}
+                        color={
+                          transactionMethod === option.value ? WHITE : PURPLE
+                        }
                       />
                       <Text
                         style={[
@@ -2212,20 +2456,28 @@ export default function FeesScreen() {
                 />
 
                 <TouchableOpacity
-                  style={[styles.submitButton, saving && { opacity: 0.6 }]}
+                  activeOpacity={0.85}
                   onPress={saveTransactionEdit}
                   disabled={saving}
+                  style={saving ? { opacity: 0.6 } : undefined}
                 >
-                  {saving ? (
-                    <ActivityIndicator color={WHITE} />
-                  ) : (
-                    <>
-                      <Feather name="save" size={18} color={GOLD} />
-                      <Text style={styles.submitButtonText}>
-                        Save transaction
-                      </Text>
-                    </>
-                  )}
+                  <LinearGradient
+                    colors={ACCENT_GRADIENT}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 0 }}
+                    style={styles.submitButton}
+                  >
+                    {saving ? (
+                      <ActivityIndicator color={WHITE} />
+                    ) : (
+                      <>
+                        <Feather name="save" size={17} color={WHITE} />
+                        <Text style={styles.submitButtonText}>
+                          Save transaction
+                        </Text>
+                      </>
+                    )}
+                  </LinearGradient>
                 </TouchableOpacity>
               </ScrollView>
             </View>
@@ -2260,7 +2512,7 @@ export default function FeesScreen() {
                 onPress={() => setShowEdit(false)}
                 disabled={saving}
               >
-                <Feather name="x" size={20} color={NAVY} />
+                <Feather name="x" size={19} color={NAVY} />
               </TouchableOpacity>
             </View>
 
@@ -2372,21 +2624,26 @@ export default function FeesScreen() {
               </Text>
 
               <TouchableOpacity
-                style={[
-                  styles.submitButton,
-                  (!editDirty || saving) && { opacity: 0.45 },
-                ]}
+                activeOpacity={0.85}
+                style={(!editDirty || saving) && { opacity: 0.45 }}
                 disabled={!editDirty || saving}
                 onPress={saveEdit}
               >
-                {saving ? (
-                  <ActivityIndicator color={WHITE} />
-                ) : (
-                  <>
-                    <Feather name="save" size={18} color={GOLD} />
-                    <Text style={styles.submitButtonText}>Save changes</Text>
-                  </>
-                )}
+                <LinearGradient
+                  colors={ACCENT_GRADIENT}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 0 }}
+                  style={styles.submitButton}
+                >
+                  {saving ? (
+                    <ActivityIndicator color={WHITE} />
+                  ) : (
+                    <>
+                      <Feather name="save" size={17} color={WHITE} />
+                      <Text style={styles.submitButtonText}>Save changes</Text>
+                    </>
+                  )}
+                </LinearGradient>
               </TouchableOpacity>
             </ScrollView>
           </View>
@@ -2420,18 +2677,23 @@ export default function FeesScreen() {
                   options={{ format: "png", quality: 1 }}
                 >
                   <View style={styles.receiptCard}>
-                    <View style={styles.receiptTopAccent} />
+                    <LinearGradient
+                      colors={HEADER_GRADIENT}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 0 }}
+                      style={styles.receiptTopAccent}
+                    />
 
                     <View style={styles.receiptHeader}>
                       <View style={styles.receiptLogo}>
-                        {instituteLogoUrl ? (
+                        {instituteLogoUrl && !logoLoadFailed ? (
                           <Image
                             source={{ uri: instituteLogoUrl }}
                             style={styles.receiptLogoImage}
                             resizeMode="contain"
                           />
                         ) : (
-                          <Feather name="book-open" size={20} color={WHITE} />
+                          <Ionicons name="school" size={20} color={PURPLE} />
                         )}
                       </View>
                       <View style={{ flex: 1 }}>
@@ -2443,7 +2705,11 @@ export default function FeesScreen() {
                         </Text>
                       </View>
                       <View style={styles.receiptPaidPill}>
-                        <Feather name="check-circle" size={12} color={GREEN} />
+                        <Ionicons
+                          name="checkmark-circle"
+                          size={13}
+                          color={GREEN}
+                        />
                         <Text style={styles.receiptPaidPillText}>PAID</Text>
                       </View>
                     </View>
@@ -2514,7 +2780,7 @@ export default function FeesScreen() {
                                 styles.receiptDueValue,
                                 {
                                   color:
-                                    lastReceipt.row.balance > 0 ? RED : GREEN,
+                                    lastReceipt.row.balance > 0 ? PINK : GREEN,
                                 },
                               ]}
                             >
@@ -2534,17 +2800,27 @@ export default function FeesScreen() {
 
               <View style={styles.receiptActions}>
                 <TouchableOpacity
-                  style={styles.primaryAction}
+                  style={{ flex: 1 }}
+                  activeOpacity={0.85}
                   onPress={shareReceipt}
                 >
-                  <Feather name="message-circle" size={16} color={WHITE} />
-                  <Text style={styles.primaryActionText}>Share on WhatsApp</Text>
+                  <LinearGradient
+                    colors={ACCENT_GRADIENT}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 0 }}
+                    style={styles.primaryAction}
+                  >
+                    <Ionicons name="logo-whatsapp" size={16} color={WHITE} />
+                    <Text style={styles.primaryActionText}>
+                      Share on WhatsApp
+                    </Text>
+                  </LinearGradient>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.secondaryAction}
                   onPress={shareReceiptText}
                 >
-                  <Feather name="share-2" size={16} color={NAVY} />
+                  <Ionicons name="share-outline" size={16} color={PURPLE} />
                   <Text style={styles.secondaryActionText}>
                     Share / Save Image
                   </Text>
@@ -2552,10 +2828,10 @@ export default function FeesScreen() {
               </View>
 
               <TouchableOpacity
-                style={styles.submitButton}
+                style={styles.doneButton}
                 onPress={() => setShowReceipt(false)}
               >
-                <Text style={styles.submitButtonText}>Done</Text>
+                <Text style={styles.doneButtonText}>Done</Text>
               </TouchableOpacity>
             </ScrollView>
           </View>
@@ -2619,15 +2895,15 @@ function ReceiptLine({
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: BG },
   scroll: { flex: 1 },
-  content: { paddingHorizontal: 16, paddingBottom: 125 },
+  content: { paddingHorizontal: 16, paddingBottom: 120 },
 
   heroHeader: {
-    paddingTop: Platform.OS === "android" ? 30 : 14,
-    paddingHorizontal: 20,
-    paddingBottom: 23,
-    borderBottomLeftRadius: 27,
-    borderBottomRightRadius: 27,
-    marginBottom: 17,
+    paddingTop: Platform.OS === "android" ? 32 : 16,
+    paddingHorizontal: 18,
+    paddingBottom: 20,
+    borderBottomLeftRadius: 26,
+    borderBottomRightRadius: 26,
+    marginBottom: 14,
   },
   heroTopRow: {
     flexDirection: "row",
@@ -2641,112 +2917,177 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 12,
   },
-  heroIcon: {
-    width: 43,
-    height: 43,
+  heroLogoBox: {
+    width: 48,
+    height: 48,
     borderRadius: 15,
+    backgroundColor: WHITE,
+    padding: 4,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.17)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.22)",
+    borderWidth: 1.5,
+    borderColor: "rgba(255,255,255,0.45)",
+    shadowColor: "#1E0944",
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.2,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  heroLogoImage: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+  },
+  heroLogoFallback: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    backgroundColor: PURPLE_SOFT,
+    alignItems: "center",
+    justifyContent: "center",
   },
   heroEyebrow: {
-    color: "#E8DFFF",
-    fontSize: 11,
-    fontWeight: "700",
-    marginBottom: 3,
+    color: "#FBCFE8",
+    fontSize: 11.5,
+    fontWeight: "800",
+    letterSpacing: 0.3,
+    marginBottom: 2,
   },
-  heroTitle: { color: "#FFFFFF", fontSize: 22, fontWeight: "900" },
+  heroTitle: {
+    color: WHITE,
+    fontSize: 21,
+    fontWeight: "900",
+    letterSpacing: 0.2,
+  },
   heroSubtitle: {
-    color: "#E8DFFF",
+    color: "rgba(255,255,255,0.88)",
     fontSize: 12,
-    lineHeight: 18,
-    marginTop: 13,
+    lineHeight: 17,
+    marginTop: 11,
   },
   heroRefreshButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 14,
+    width: 40,
+    height: 40,
+    borderRadius: 13,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.16)",
+    backgroundColor: "rgba(255,255,255,0.18)",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.24)",
+    borderColor: "rgba(255,255,255,0.28)",
   },
   heroFooter: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    marginTop: 15,
+    gap: 8,
+    marginTop: 12,
   },
-  heroFooterItem: { flexDirection: "row", alignItems: "center", gap: 6 },
-  heroFooterText: { color: "#FFFFFF", fontSize: 10, fontWeight: "700" },
-  heroFooterDot: {
-    width: 3,
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: "#D8C4FF",
+  heroFooterChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "rgba(255,255,255,0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.2)",
+    paddingHorizontal: 10,
+    paddingVertical: 4.5,
+    borderRadius: 20,
+  },
+  heroFooterText: {
+    color: WHITE,
+    fontSize: 10.5,
+    fontWeight: "700",
   },
 
   errorBanner: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    backgroundColor: "#FFF0F0",
+    backgroundColor: "#FFF1F2",
+    borderWidth: 1,
+    borderColor: "#FECDD3",
     marginHorizontal: 16,
     marginBottom: 12,
     padding: 12,
-    borderRadius: 12,
+    borderRadius: 13,
   },
-  errorText: { color: RED, fontSize: 12, flex: 1 },
+  errorText: { color: RED, fontSize: 12, flex: 1, fontWeight: "600" },
 
   summaryGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 10,
-    marginBottom: 18,
+    justifyContent: "space-between",
+    rowGap: 10,
+    marginBottom: 15,
   },
   summaryCard: {
-    width: "48%",
-    flexGrow: 1,
-    minHeight: 112,
+    width: "48.3%",
+    minHeight: 84,
     backgroundColor: WHITE,
-    padding: 13,
-    borderRadius: 18,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: BORDER,
+    borderLeftWidth: 3.5,
+    justifyContent: "space-between",
+    shadowColor: NAVY,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  summaryTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 6,
   },
   summaryIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 11,
+    width: 28,
+    height: 28,
+    borderRadius: 9,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 9,
   },
-  summaryLabel: { color: MUTED, fontSize: 11, fontWeight: "600" },
-  summaryValue: { color: NAVY, fontSize: 19, fontWeight: "800", marginTop: 4 },
+  summaryLabel: {
+    color: MUTED,
+    fontSize: 11,
+    fontWeight: "700",
+    flex: 1,
+  },
+  summaryValue: {
+    color: NAVY,
+    fontSize: 17.5,
+    fontWeight: "900",
+    marginTop: 6,
+  },
 
   tabRow: {
     flexDirection: "row",
     padding: 4,
     borderRadius: 15,
-    backgroundColor: "#EDE7FA",
-    marginBottom: 15,
+    backgroundColor: "#EFE6FA",
+    marginBottom: 14,
   },
   tab: {
     flex: 1,
     flexDirection: "row",
-    gap: 7,
+    gap: 6,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 12,
-    paddingVertical: 12,
+    paddingVertical: 10.5,
   },
-  activeTab: { backgroundColor: PURPLE },
-  tabText: { color: MUTED, fontSize: 12, fontWeight: "700" },
-  activeTabText: { color: WHITE },
+  activeTab: {
+    backgroundColor: PURPLE,
+    shadowColor: PURPLE,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  tabText: { color: MUTED, fontSize: 12.5, fontWeight: "700" },
+  activeTabText: { color: WHITE, fontWeight: "800" },
 
   searchBox: {
     flexDirection: "row",
@@ -2755,31 +3096,32 @@ const styles = StyleSheet.create({
     backgroundColor: WHITE,
     borderRadius: 14,
     paddingHorizontal: 13,
-    height: 48,
+    height: 46,
     borderWidth: 1,
     borderColor: BORDER,
-    marginBottom: 16,
+    marginBottom: 14,
   },
-  searchInput: { flex: 1, color: NAVY, fontSize: 13 },
+  searchInput: { flex: 1, color: NAVY, fontSize: 13.5 },
 
   filterLabel: {
     fontSize: 10,
     fontWeight: "800",
-    letterSpacing: 1,
+    letterSpacing: 0.9,
     color: MUTED,
-    marginBottom: 8,
+    marginBottom: 7,
     marginTop: 2,
   },
-  filterRow: { gap: 8, paddingBottom: 15 },
+  filterRow: { gap: 8, paddingBottom: 13 },
   filterChip: {
-    borderRadius: 22,
+    borderRadius: 20,
     borderWidth: 1,
     borderColor: BORDER,
     backgroundColor: WHITE,
-    paddingHorizontal: 15,
-    paddingVertical: 9,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
   },
   filterChipActive: { backgroundColor: PURPLE, borderColor: PURPLE },
+  filterChipActivePink: { backgroundColor: PINK, borderColor: PINK },
   filterChipText: { color: MUTED, fontSize: 12, fontWeight: "700" },
   filterChipTextActive: { color: WHITE },
 
@@ -2787,22 +3129,26 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginTop: 2,
-    marginBottom: 12,
+    marginTop: 4,
+    marginBottom: 11,
   },
   sectionHeading: {
-    fontSize: 16,
+    fontSize: 15.5,
     fontWeight: "800",
     color: NAVY,
-    marginTop: 3,
-    marginBottom: 12,
   },
-  countText: { color: MUTED, fontSize: 11, fontWeight: "600" },
+  countBadge: {
+    backgroundColor: PINK_SOFT,
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
+    borderRadius: 10,
+  },
+  countText: { color: PINK, fontSize: 11, fontWeight: "800" },
 
   studentCard: {
     backgroundColor: WHITE,
-    borderRadius: 20,
-    padding: 15,
+    borderRadius: 18,
+    padding: 14,
     marginBottom: 12,
     borderWidth: 1,
     borderColor: BORDER,
@@ -2815,16 +3161,31 @@ const styles = StyleSheet.create({
   },
   studentTop: { flexDirection: "row", alignItems: "center", gap: 11 },
   avatar: {
-    width: 46,
-    height: 46,
-    borderRadius: 15,
-    backgroundColor: "#F0E9FF",
-    borderWidth: 1,
-    borderColor: "#E1D5FC",
     alignItems: "center",
     justifyContent: "center",
   },
-  avatarText: { color: PURPLE, fontSize: 18, fontWeight: "900" },
+  avatarPhotoFrame: {
+    backgroundColor: PINK_SOFT,
+    borderWidth: 1.5,
+    borderColor: "#E9D5FF",
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  avatarVerifiedBadge: {
+    position: "absolute",
+    right: -2,
+    bottom: -2,
+    width: 17,
+    height: 17,
+    borderRadius: 9,
+    backgroundColor: GREEN,
+    borderWidth: 1.5,
+    borderColor: WHITE,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarText: { color: WHITE, fontWeight: "900" },
   studentInfo: { flex: 1, minWidth: 0 },
   studentName: { fontSize: 15, fontWeight: "800", color: NAVY },
   studentTagRow: {
@@ -2832,10 +3193,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexWrap: "wrap",
     gap: 6,
-    marginTop: 4,
+    marginTop: 3.5,
   },
   classBadgePill: {
-    backgroundColor: "#F3EDFF",
+    backgroundColor: PURPLE_SOFT,
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 6,
@@ -2846,13 +3207,13 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   studentMeta: { fontSize: 11, color: MUTED, fontWeight: "600" },
-  studentDueSub: { fontSize: 11, color: MUTED, marginTop: 3 },
+  studentDueSub: { fontSize: 11, color: MUTED, marginTop: 2.5 },
   statusBadge: {
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
     paddingHorizontal: 9,
-    paddingVertical: 6,
+    paddingVertical: 5.5,
     borderRadius: 10,
   },
   statusDot: {
@@ -2860,33 +3221,33 @@ const styles = StyleSheet.create({
     height: 6,
     borderRadius: 3,
   },
-  statusText: { fontSize: 10, fontWeight: "800" },
+  statusText: { fontSize: 10.5, fontWeight: "800" },
 
   amountGrid: {
     flexDirection: "row",
     alignItems: "center",
-    marginTop: 14,
-    marginBottom: 13,
-    paddingVertical: 11,
-    backgroundColor: "#FAF8FF",
+    marginTop: 12,
+    marginBottom: 12,
+    paddingVertical: 10,
+    backgroundColor: "#FBF8FF",
     borderWidth: 1,
-    borderColor: "#EFEAF9",
-    borderRadius: 14,
+    borderColor: "#F0E7FC",
+    borderRadius: 13,
   },
   amountCell: { flex: 1, alignItems: "center" },
   amountCellDivider: {
     width: 1,
-    height: 24,
-    backgroundColor: "#E6DEF7",
+    height: 22,
+    backgroundColor: "#E8DCF8",
   },
   amountLabel: {
     color: MUTED,
     fontSize: 9,
     fontWeight: "800",
     letterSpacing: 0.6,
-    marginBottom: 4,
+    marginBottom: 3,
   },
-  amountValue: { color: NAVY, fontSize: 14, fontWeight: "800" },
+  amountValue: { color: NAVY, fontSize: 13.5, fontWeight: "800" },
 
   cardBottom: {
     flexDirection: "row",
@@ -2899,13 +3260,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 6,
     flex: 1,
-    backgroundColor: "#F6F2FF",
+    backgroundColor: PURPLE_SOFT,
     paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 9,
+    paddingVertical: 6.5,
+    borderRadius: 10,
   },
   periodText: {
-    color: NAVY,
+    color: PURPLE_DARK,
     fontSize: 11,
     fontWeight: "700",
     flexShrink: 1,
@@ -2913,20 +3274,19 @@ const styles = StyleSheet.create({
   collectButton: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    backgroundColor: PURPLE,
+    gap: 5,
     borderRadius: 11,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
+    paddingHorizontal: 13,
+    paddingVertical: 8.5,
   },
-  collectButtonText: { color: WHITE, fontSize: 11, fontWeight: "800" },
+  collectButtonText: { color: WHITE, fontSize: 11.5, fontWeight: "800" },
   paidLabel: {
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
     paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 9,
+    paddingVertical: 6.5,
+    borderRadius: 10,
   },
   paidLabelText: { fontSize: 11, fontWeight: "800" },
 
@@ -2935,18 +3295,18 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 7,
-    paddingVertical: 10,
+    paddingVertical: 9.5,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "#CFE9D9",
-    backgroundColor: "#F1FAF5",
-    marginTop: 11,
+    borderColor: "#BBF7D0",
+    backgroundColor: "#F0FDF4",
+    marginTop: 10,
   },
   reminderButtonText: { color: GREEN, fontSize: 12, fontWeight: "800" },
 
   historyCard: {
-    padding: 15,
-    borderRadius: 20,
+    padding: 14,
+    borderRadius: 18,
     backgroundColor: WHITE,
     borderWidth: 1,
     borderColor: BORDER,
@@ -2964,37 +3324,27 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 11,
   },
-  historyIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 14,
-    backgroundColor: "#E8F7EE",
-    borderWidth: 1,
-    borderColor: "#CDEEDB",
-    alignItems: "center",
-    justifyContent: "center",
-  },
   historyInfo: { flex: 1, minWidth: 0 },
   historyMetaBadges: {
     flexDirection: "row",
     alignItems: "center",
     flexWrap: "wrap",
     gap: 6,
-    marginTop: 4,
+    marginTop: 3.5,
   },
   historyAmountBox: {
     alignItems: "flex-end",
     gap: 4,
   },
-  historyAmount: { color: GREEN, fontSize: 16, fontWeight: "900" },
+  historyAmount: { color: GREEN, fontSize: 15.5, fontWeight: "900" },
   methodPillBadge: {
-    backgroundColor: "#F1F5F9",
+    backgroundColor: PINK_SOFT,
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 6,
   },
   methodPillText: {
-    color: MUTED,
+    color: PINK,
     fontSize: 9,
     fontWeight: "800",
     letterSpacing: 0.4,
@@ -3003,13 +3353,13 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "#FAF8FF",
+    backgroundColor: "#FBF8FF",
     borderWidth: 1,
-    borderColor: "#EFEAF9",
+    borderColor: "#F0E7FC",
     borderRadius: 11,
     paddingHorizontal: 11,
-    paddingVertical: 8,
-    marginTop: 12,
+    paddingVertical: 7.5,
+    marginTop: 11,
   },
   historyDetailItem: {
     flexDirection: "row",
@@ -3017,7 +3367,7 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   receiptNumberBadgeText: {
-    color: PURPLE,
+    color: PINK,
     fontSize: 11,
     fontWeight: "800",
   },
@@ -3030,7 +3380,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    marginTop: 9,
+    marginTop: 8,
     paddingHorizontal: 2,
   },
   historyPeriodText: {
@@ -3044,23 +3394,22 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: 8,
-    marginTop: 13,
-    paddingTop: 12,
+    marginTop: 12,
+    paddingTop: 11,
     borderTopWidth: 1,
-    borderTopColor: "#F1ECFA",
+    borderTopColor: "#F3ECFC",
   },
   receiptActionButton: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    backgroundColor: PURPLE,
-    paddingHorizontal: 14,
+    gap: 5,
+    paddingHorizontal: 13,
     paddingVertical: 8,
     borderRadius: 10,
   },
   receiptActionText: {
     color: WHITE,
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: "800",
   },
   historySecondaryActions: {
@@ -3073,58 +3422,58 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 4,
     paddingHorizontal: 10,
-    paddingVertical: 8,
+    paddingVertical: 7.5,
     borderRadius: 10,
-    backgroundColor: "#EEF3FC",
+    backgroundColor: PURPLE_SOFT,
   },
-  transactionEditText: { color: NAVY, fontSize: 11, fontWeight: "800" },
+  transactionEditText: { color: PURPLE, fontSize: 11, fontWeight: "800" },
   transactionDeleteButton: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
     paddingHorizontal: 10,
-    paddingVertical: 8,
+    paddingVertical: 7.5,
     borderRadius: 10,
-    backgroundColor: "#FFF0F0",
+    backgroundColor: "#FFF1F2",
   },
   transactionDeleteText: { color: RED, fontSize: 11, fontWeight: "800" },
 
-  loadingBox: { alignItems: "center", paddingVertical: 45 },
+  loadingBox: { alignItems: "center", paddingVertical: 40 },
   emptyCard: {
     alignItems: "center",
     backgroundColor: WHITE,
     borderRadius: 18,
-    padding: 28,
+    padding: 26,
     borderWidth: 1,
     borderColor: BORDER,
   },
-  emptyTitle: { color: NAVY, fontSize: 15, fontWeight: "800", marginTop: 13 },
+  emptyTitle: { color: NAVY, fontSize: 15, fontWeight: "800", marginTop: 12 },
   emptyText: {
     color: MUTED,
     fontSize: 12,
     textAlign: "center",
-    marginTop: 8,
+    marginTop: 6,
     lineHeight: 18,
   },
   footer: {
     textAlign: "center",
     color: MUTED,
-    fontSize: 10,
-    marginTop: 22,
-    marginBottom: 15,
+    fontSize: 10.5,
+    marginTop: 20,
+    marginBottom: 12,
   },
 
   modalBackdrop: {
     flex: 1,
-    backgroundColor: "rgba(9,22,43,0.48)",
+    backgroundColor: "rgba(22, 10, 48, 0.52)",
     justifyContent: "flex-end",
   },
   backdropTouch: { ...StyleSheet.absoluteFill },
   sheetKeyboard: { justifyContent: "flex-end" },
   sheetCard: {
     backgroundColor: BG,
-    borderTopLeftRadius: 27,
-    borderTopRightRadius: 27,
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
     paddingHorizontal: 18,
     paddingTop: 10,
     paddingBottom: Platform.OS === "ios" ? 32 : 22,
@@ -3135,38 +3484,36 @@ const styles = StyleSheet.create({
     width: 42,
     height: 5,
     borderRadius: 5,
-    backgroundColor: "#CBD3E0",
-    marginBottom: 16,
+    backgroundColor: "#D8CCF0",
+    marginBottom: 15,
   },
   modalHeader: {
     flexDirection: "row",
     alignItems: "center",
     gap: 11,
-    marginBottom: 16,
+    marginBottom: 15,
   },
-  modalTitle: { color: NAVY, fontSize: 19, fontWeight: "800" },
-  modalSubtitle: { color: MUTED, fontSize: 12, marginTop: 4 },
+  modalTitle: { color: NAVY, fontSize: 18.5, fontWeight: "800" },
+  modalSubtitle: { color: MUTED, fontSize: 12, marginTop: 3 },
   modalClose: {
     width: 36,
     height: 36,
     borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#E9EDF4",
+    backgroundColor: PURPLE_SOFT,
   },
 
-  sheetActions: { flexDirection: "row", gap: 9, marginBottom: 20 },
+  sheetActions: { flexDirection: "row", gap: 9, marginBottom: 18 },
   primaryAction: {
-    flex: 1,
     flexDirection: "row",
     justifyContent: "center",
     alignItems: "center",
     gap: 7,
     paddingVertical: 12,
     borderRadius: 13,
-    backgroundColor: NAVY,
   },
-  primaryActionText: { color: WHITE, fontSize: 12, fontWeight: "800" },
+  primaryActionText: { color: WHITE, fontSize: 12.5, fontWeight: "800" },
   secondaryAction: {
     flex: 1,
     flexDirection: "row",
@@ -3179,7 +3526,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: BORDER,
   },
-  secondaryActionText: { color: NAVY, fontSize: 12, fontWeight: "800" },
+  secondaryActionText: { color: PURPLE, fontSize: 12.5, fontWeight: "800" },
 
   periodCard: {
     backgroundColor: WHITE,
@@ -3194,26 +3541,26 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     gap: 6,
-    marginTop: 13,
+    marginTop: 11,
   },
-  periodActions: { flexDirection: "row", gap: 8, marginTop: 12 },
+  periodActions: { flexDirection: "row", gap: 8, marginTop: 11 },
   smallPrimaryButton: {
     flex: 1,
-    backgroundColor: NAVY,
+    backgroundColor: PURPLE,
     padding: 10,
     alignItems: "center",
     borderRadius: 10,
   },
-  smallPrimaryText: { color: WHITE, fontSize: 10, fontWeight: "800" },
+  smallPrimaryText: { color: WHITE, fontSize: 10.5, fontWeight: "800" },
   smallSecondaryButton: {
     flexDirection: "row",
     gap: 5,
     alignItems: "center",
-    paddingHorizontal: 10,
+    paddingHorizontal: 11,
     borderRadius: 10,
-    backgroundColor: "#EFF9F3",
+    backgroundColor: "#ECFDF5",
   },
-  smallSecondaryText: { color: GREEN, fontSize: 10, fontWeight: "800" },
+  smallSecondaryText: { color: GREEN, fontSize: 10.5, fontWeight: "800" },
 
   paymentBreakdown: {
     backgroundColor: WHITE,
@@ -3221,13 +3568,13 @@ const styles = StyleSheet.create({
     borderRadius: 15,
     borderWidth: 1,
     borderColor: BORDER,
-    marginBottom: 16,
+    marginBottom: 15,
   },
   paymentLine: {
     flexDirection: "row",
     justifyContent: "space-between",
     gap: 10,
-    paddingVertical: 6,
+    paddingVertical: 5.5,
   },
   paymentLineLabel: { color: MUTED, fontSize: 12, flex: 1 },
   paymentLineValue: {
@@ -3244,7 +3591,7 @@ const styles = StyleSheet.create({
     color: NAVY,
     fontSize: 12,
     fontWeight: "800",
-    marginBottom: 7,
+    marginBottom: 6,
     marginTop: 4,
   },
   amountInput: {
@@ -3252,14 +3599,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: BORDER,
     borderRadius: 12,
-    minHeight: 47,
+    minHeight: 46,
     paddingHorizontal: 13,
     color: NAVY,
     fontSize: 14,
-    marginBottom: 15,
+    marginBottom: 14,
   },
-  notesInput: { minHeight: 75, paddingTop: 12, textAlignVertical: "top" },
-  methodRow: { flexDirection: "row", gap: 8, marginBottom: 16 },
+  notesInput: { minHeight: 72, paddingTop: 11, textAlignVertical: "top" },
+  methodRow: { flexDirection: "row", gap: 8, marginBottom: 15 },
   methodButton: {
     flex: 1,
     flexDirection: "row",
@@ -3270,27 +3617,39 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: BORDER,
     backgroundColor: WHITE,
-    paddingVertical: 12,
+    paddingVertical: 11,
   },
-  methodButtonActive: { backgroundColor: PURPLE, borderColor: PURPLE },
-  methodText: { color: NAVY, fontSize: 11, fontWeight: "800" },
-  methodTextActive: { color: GOLD },
+  methodButtonActive: { backgroundColor: PINK, borderColor: PINK },
+  methodText: { color: NAVY, fontSize: 11.5, fontWeight: "800" },
+  methodTextActive: { color: WHITE },
   submitButton: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 9,
-    backgroundColor: PURPLE,
+    gap: 8,
     borderRadius: 14,
-    minHeight: 50,
+    minHeight: 49,
     marginTop: 8,
-    marginBottom: 15,
+    marginBottom: 14,
   },
-  submitButtonText: { color: WHITE, fontSize: 13, fontWeight: "800" },
+  submitButtonText: { color: WHITE, fontSize: 13.5, fontWeight: "800" },
+
+  doneButton: {
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: WHITE,
+    borderWidth: 1.5,
+    borderColor: BORDER,
+    borderRadius: 14,
+    minHeight: 46,
+    marginTop: 10,
+    marginBottom: 10,
+  },
+  doneButtonText: { color: PURPLE, fontSize: 13.5, fontWeight: "800" },
 
   noticeText: {
     color: MUTED,
-    fontSize: 10,
+    fontSize: 10.5,
     lineHeight: 16,
     marginTop: 4,
     marginBottom: 8,
@@ -3314,9 +3673,8 @@ const styles = StyleSheet.create({
   },
   receiptTopAccent: {
     height: 6,
-    backgroundColor: PURPLE,
     marginHorizontal: -18,
-    marginBottom: 16,
+    marginBottom: 15,
   },
   receiptHeader: {
     flexDirection: "row",
@@ -3325,17 +3683,21 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   receiptLogo: {
-    width: 40,
-    height: 40,
-    backgroundColor: PURPLE,
-    borderRadius: 11,
+    width: 44,
+    height: 44,
+    backgroundColor: PURPLE_SOFT,
+    borderWidth: 1,
+    borderColor: BORDER,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
     overflow: "hidden",
+    padding: 3,
   },
   receiptLogoImage: {
-    width: 40,
-    height: 40,
+    width: 36,
+    height: 36,
+    borderRadius: 8,
   },
   receiptInstitute: {
     color: NAVY,
@@ -3343,17 +3705,17 @@ const styles = StyleSheet.create({
     fontWeight: "900",
   },
   receiptSubtitle: {
-    color: MUTED,
+    color: PINK,
     fontSize: 10,
     fontWeight: "800",
-    letterSpacing: 1.2,
+    letterSpacing: 1.1,
     marginTop: 2,
   },
   receiptPaidPill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    backgroundColor: "#EBF9F1",
+    backgroundColor: "#ECFDF5",
     paddingHorizontal: 9,
     paddingVertical: 5,
     borderRadius: 8,
@@ -3368,7 +3730,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    backgroundColor: "#F7F4FF",
+    backgroundColor: "#FBF8FF",
+    borderWidth: 1,
+    borderColor: "#F0E7FC",
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 9,
@@ -3395,7 +3759,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
     gap: 12,
-    paddingVertical: 10,
+    paddingVertical: 9.5,
     borderBottomWidth: 1,
     borderBottomColor: "#F2EFF9",
   },
@@ -3412,11 +3776,11 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   receiptSummaryBox: {
-    backgroundColor: "#FAF8FF",
+    backgroundColor: "#FDF7FB",
     borderWidth: 1,
-    borderColor: "#E2D7FA",
+    borderColor: "#F9D8EA",
     borderRadius: 12,
-    padding: 14,
+    padding: 13,
     marginBottom: 12,
   },
   receiptSummaryMain: {
@@ -3438,13 +3802,13 @@ const styles = StyleSheet.create({
   },
   receiptPaidValue: {
     color: GREEN,
-    fontSize: 22,
+    fontSize: 21,
     fontWeight: "900",
   },
   receiptSummaryDivider: {
     height: 1,
-    backgroundColor: "#E6DDF8",
-    marginVertical: 10,
+    backgroundColor: "#F3D1E3",
+    marginVertical: 9,
   },
   receiptDueRow: {
     flexDirection: "row",

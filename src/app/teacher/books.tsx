@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
+  Animated,
+  Easing,
   Image,
   RefreshControl,
   ScrollView,
@@ -22,22 +23,23 @@ const C = {
   navy: "#241344",
   purple: "#611CD0",
   purpleDark: "#44109D",
-  purpleBright: "#4C02F7",
-  bg: "#F5F3FF",
+  pink: "#E94D88",
+  pinkDark: "#C82D69",
+  pinkSoft: "#FCE8F1",
+  bg: "#F6F3FF",
   white: "#FFFFFF",
   muted: "#6B7280",
-  border: "#E8E3F5",
+  border: "#E8E0F7",
   lavender: "#EDE7FF",
-  green: "#16845D",
-  greenSoft: "#EAF8F1",
+  skeleton: "#EAE4F8",
   red: "#C94F5B",
   redSoft: "#FFF0F1",
 };
 
+const HEADER_GRADIENT = ["#D93877", "#8B1EC4", C.purpleDark] as const;
 const THUMB_BUCKET = "book-thumbnails";
 
 type ClassItem = { id: string; name: string };
-type SubjectItem = { id: string; name: string; class_id: string };
 
 type Book = {
   id: string;
@@ -50,11 +52,6 @@ type Book = {
   file_size: number | null;
   updated_at: string;
 };
-
-function isExternalUrl(path?: string | null) {
-  if (!path) return false;
-  return /^https?:\/\//i.test(path.trim());
-}
 
 async function signedUrl(bucket: string, path: string | null, expires = 3600) {
   if (!path) return null;
@@ -92,31 +89,75 @@ async function signedUrl(bucket: string, path: string | null, expires = 3600) {
   return error ? null : data.signedUrl;
 }
 
-function sizeLabel(bytes: number | null, isLink: boolean) {
-  if (isLink) return "External link";
-  if (!bytes || bytes <= 0) return "PDF book";
-  return bytes < 1024 * 1024
-    ? `${Math.ceil(bytes / 1024)} KB`
-    : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+function SkeletonPulse({
+  style,
+}: {
+  style?: object | object[];
+}) {
+  const opacity = useRef(new Animated.Value(0.42)).current;
+
+  useEffect(() => {
+    const anim = Animated.loop(
+      Animated.sequence([
+        Animated.timing(opacity, {
+          toValue: 0.92,
+          duration: 750,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(opacity, {
+          toValue: 0.42,
+          duration: 750,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    anim.start();
+    return () => anim.stop();
+  }, [opacity]);
+
+  return <Animated.View style={[s.skeletonBase, style, { opacity }]} />;
+}
+
+function BooksGridSkeleton({
+  cardWidth,
+  count = 4,
+}: {
+  cardWidth: number;
+  count?: number;
+}) {
+  return (
+    <View style={s.bookGrid}>
+      {Array.from({ length: count }).map((_, idx) => (
+        <View key={idx} style={[s.bookCard, { width: cardWidth }]}>
+          <SkeletonPulse style={s.cover} />
+          <View style={s.titleBox}>
+            <SkeletonPulse style={{ width: "85%", height: 14, borderRadius: 6 }} />
+            <SkeletonPulse
+              style={{ width: "55%", height: 12, borderRadius: 6, marginTop: 6 }}
+            />
+          </View>
+        </View>
+      ))}
+    </View>
+  );
 }
 
 export default function TeacherBooksScreen() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
 
-  // Responsive columns: 2 on phones, 3 on tablets/wide screens
   const numColumns = width >= 680 ? 3 : 2;
   const cardWidth = useMemo(() => {
-    const horizontalPadding = 36; // 18 * 2
+    const horizontalPadding = 36;
     const gap = 12;
     return (width - horizontalPadding - gap * (numColumns - 1)) / numColumns;
   }, [width, numColumns]);
 
   const [classes, setClasses] = useState<ClassItem[]>([]);
-  const [subjects, setSubjects] = useState<SubjectItem[]>([]);
   const [books, setBooks] = useState<Book[]>([]);
   const [selectedClassId, setSelectedClassId] = useState("");
-  const [selectedSubjectId, setSelectedSubjectId] = useState("");
   const [search, setSearch] = useState("");
 
   const [loading, setLoading] = useState(true);
@@ -153,18 +194,12 @@ export default function TeacherBooksScreen() {
         throw new Error("Your active teacher profile could not be found.");
       }
 
-      const [classResult, subjectResult, bookResult] = await Promise.all([
+      const [classResult, bookResult] = await Promise.all([
         supabase
           .from("institute_classes")
           .select("id,name")
           .eq("institute_id", member.institute_id)
           .eq("is_active", true)
-          .order("name"),
-
-        supabase
-          .from("institute_subjects")
-          .select("id,name,class_id")
-          .eq("institute_id", member.institute_id)
           .order("name"),
 
         supabase
@@ -178,11 +213,9 @@ export default function TeacherBooksScreen() {
       ]);
 
       if (classResult.error) throw classResult.error;
-      if (subjectResult.error) throw subjectResult.error;
       if (bookResult.error) throw bookResult.error;
 
       setClasses((classResult.data ?? []) as ClassItem[]);
-      setSubjects((subjectResult.data ?? []) as SubjectItem[]);
       setBooks((bookResult.data ?? []) as Book[]);
 
       setSelectedClassId((old) =>
@@ -208,17 +241,6 @@ export default function TeacherBooksScreen() {
     }, [loadData]),
   );
 
-  const classSubjects = useMemo(
-    () => subjects.filter((subject) => subject.class_id === selectedClassId),
-    [subjects, selectedClassId],
-  );
-
-  useEffect(() => {
-    setSelectedSubjectId((old) =>
-      classSubjects.some((subject) => subject.id === old) ? old : "",
-    );
-  }, [classSubjects]);
-
   const classBooks = useMemo(
     () => books.filter((book) => book.class_id === selectedClassId),
     [books, selectedClassId],
@@ -227,11 +249,9 @@ export default function TeacherBooksScreen() {
   const filteredBooks = useMemo(() => {
     const q = search.trim().toLowerCase();
     return classBooks.filter(
-      (book) =>
-        (!selectedSubjectId || book.subject_id === selectedSubjectId) &&
-        (!q || book.name.toLowerCase().includes(q)),
+      (book) => !q || book.name.toLowerCase().includes(q),
     );
-  }, [classBooks, selectedSubjectId, search]);
+  }, [classBooks, search]);
 
   useEffect(() => {
     let alive = true;
@@ -269,23 +289,66 @@ export default function TeacherBooksScreen() {
 
   if (loading) {
     return (
-      <View style={s.center}>
-        <StatusBar backgroundColor={C.bg} barStyle="dark-content" />
-        <View style={s.loaderBadge}>
-          <ActivityIndicator size="large" color={C.purple} />
-        </View>
-        <Text style={s.muted}>Loading books…</Text>
+      <View style={s.screen}>
+        <StatusBar backgroundColor={C.pinkDark} barStyle="light-content" />
+
+        <LinearGradient
+          colors={HEADER_GRADIENT}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={[s.header, { paddingTop: Math.max(insets.top, 12) + 10 }]}
+        >
+          <View style={s.back}>
+            <Feather name="arrow-left" size={20} color={C.white} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={s.eyebrow}>STUDY RESOURCES</Text>
+            <Text style={s.title}>Books Library</Text>
+            <Text style={s.headerSub}>Class-wise textbooks & reference PDFs</Text>
+          </View>
+          <View style={s.headerIcon}>
+            <Feather name="book-open" size={20} color={C.white} />
+          </View>
+        </LinearGradient>
+
+        <ScrollView
+          contentContainerStyle={[
+            s.content,
+            { paddingBottom: Math.max(insets.bottom, 24) + 12 },
+          ]}
+          showsVerticalScrollIndicator={false}
+        >
+          <SkeletonPulse style={{ width: 95, height: 11, borderRadius: 6, marginBottom: 10 }} />
+          <View style={{ flexDirection: "row", gap: 8, marginBottom: 16 }}>
+            {[0, 1, 2].map((i) => (
+              <SkeletonPulse
+                key={i}
+                style={{ width: 86, height: 36, borderRadius: 999 }}
+              />
+            ))}
+          </View>
+
+          <SkeletonPulse
+            style={{ width: "100%", height: 46, borderRadius: 14, marginBottom: 18 }}
+          />
+
+          <View style={s.booksHeading}>
+            <SkeletonPulse style={{ width: 120, height: 18, borderRadius: 6 }} />
+            <SkeletonPulse style={{ width: 34, height: 26, borderRadius: 10 }} />
+          </View>
+
+          <BooksGridSkeleton cardWidth={cardWidth} count={4} />
+        </ScrollView>
       </View>
     );
   }
 
   return (
     <View style={s.screen}>
-      <StatusBar backgroundColor={C.purpleDark} barStyle="light-content" />
+      <StatusBar backgroundColor={C.pinkDark} barStyle="light-content" />
 
-      {/* Header */}
       <LinearGradient
-        colors={[C.purple, C.purpleDark, C.purpleBright]}
+        colors={HEADER_GRADIENT}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={[s.header, { paddingTop: Math.max(insets.top, 12) + 10 }]}
@@ -322,7 +385,7 @@ export default function TeacherBooksScreen() {
               setRefreshing(true);
               void loadData(false);
             }}
-            tintColor={C.purple}
+            tintColor={C.pink}
           />
         }
       >
@@ -349,10 +412,7 @@ export default function TeacherBooksScreen() {
               <TouchableOpacity
                 key={item.id}
                 style={[s.chip, active && s.chipActive]}
-                onPress={() => {
-                  setSelectedClassId(item.id);
-                  setSelectedSubjectId("");
-                }}
+                onPress={() => setSelectedClassId(item.id)}
                 activeOpacity={0.85}
               >
                 <Text style={[s.chipText, active && s.chipTextActive]}>
@@ -365,7 +425,7 @@ export default function TeacherBooksScreen() {
 
         {/* Search Input */}
         <View style={s.searchBox}>
-          <Feather name="search" size={16} color={C.muted} />
+          <Feather name="search" size={16} color={C.purple} />
           <TextInput
             value={search}
             onChangeText={setSearch}
@@ -383,75 +443,11 @@ export default function TeacherBooksScreen() {
           ) : null}
         </View>
 
-        {/* Subject Filter Pills */}
-        {classSubjects.length > 0 ? (
-          <>
-            <Text style={s.label}>FILTER BY SUBJECT</Text>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={s.subjectChips}
-            >
-              <TouchableOpacity
-                style={[
-                  s.subjectChip,
-                  !selectedSubjectId && s.subjectChipActive,
-                ]}
-                onPress={() => setSelectedSubjectId("")}
-                activeOpacity={0.85}
-              >
-                <Text
-                  style={[
-                    s.subjectChipText,
-                    !selectedSubjectId && s.subjectChipTextActive,
-                  ]}
-                >
-                  All ({classBooks.length})
-                </Text>
-              </TouchableOpacity>
-
-              {classSubjects.map((subject) => {
-                const count = classBooks.filter(
-                  (b) => b.subject_id === subject.id,
-                ).length;
-                const active = selectedSubjectId === subject.id;
-                return (
-                  <TouchableOpacity
-                    key={subject.id}
-                    style={[s.subjectChip, active && s.subjectChipActive]}
-                    onPress={() => setSelectedSubjectId(subject.id)}
-                    activeOpacity={0.85}
-                  >
-                    <Text
-                      style={[
-                        s.subjectChipText,
-                        active && s.subjectChipTextActive,
-                      ]}
-                    >
-                      {subject.name} ({count})
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          </>
-        ) : null}
-
         {/* Books Section Heading */}
         <View style={s.booksHeading}>
-          <View style={{ flex: 1 }}>
-            <Text style={s.sectionTitle}>
-              {classes.find((x) => x.id === selectedClassId)?.name ?? "Books"}
-            </Text>
-            <Text style={s.sectionSub}>
-              {selectedSubjectId
-                ? classSubjects.find((x) => x.id === selectedSubjectId)?.name
-                : "All subjects"}{" "}
-              · {filteredBooks.length}{" "}
-              {filteredBooks.length === 1 ? "book" : "books"}
-            </Text>
-          </View>
-
+          <Text style={s.sectionTitle}>
+            {classes.find((x) => x.id === selectedClassId)?.name ?? "Books"}
+          </Text>
           <View style={s.countPill}>
             <Text style={s.countText}>{filteredBooks.length}</Text>
           </View>
@@ -461,7 +457,7 @@ export default function TeacherBooksScreen() {
         {!classes.length ? (
           <View style={s.empty}>
             <View style={s.emptyIconBox}>
-              <Feather name="layers" size={26} color={C.purple} />
+              <Feather name="layers" size={26} color={C.pinkDark} />
             </View>
             <Text style={s.emptyTitle}>No classes available</Text>
             <Text style={s.emptyText}>
@@ -471,33 +467,32 @@ export default function TeacherBooksScreen() {
         ) : !filteredBooks.length ? (
           <View style={s.empty}>
             <View style={s.emptyIconBox}>
-              <Feather name="book-open" size={26} color={C.purple} />
+              <Feather name="book-open" size={26} color={C.pinkDark} />
             </View>
             <Text style={s.emptyTitle}>No books found</Text>
             <Text style={s.emptyText}>
               {search
                 ? "No books match your search term."
-                : "No books have been added for this class or subject yet."}
+                : "No books have been added for this class yet."}
             </Text>
           </View>
         ) : (
           <View style={s.bookGrid}>
             {filteredBooks.map((book) => {
-              const isLink = isExternalUrl(book.pdf_path);
-              const subjectName =
-                classSubjects.find((s) => s.id === book.subject_id)?.name ??
-                subjects.find((s) => s.id === book.subject_id)?.name ??
-                "Subject";
+              const loadingCover =
+                Boolean(book.thumbnail_path) && !(book.id in covers);
 
               return (
                 <TouchableOpacity
                   key={book.id}
                   style={[s.bookCard, { width: cardWidth }]}
-                  activeOpacity={0.86}
+                  activeOpacity={0.88}
                   onPress={() => openBook(book)}
                 >
                   <View style={s.cover}>
-                    {covers[book.id] ? (
+                    {loadingCover ? (
+                      <SkeletonPulse style={{ width: "100%", height: "100%" }} />
+                    ) : covers[book.id] ? (
                       <Image
                         source={{ uri: covers[book.id]! }}
                         style={s.coverImage}
@@ -505,68 +500,20 @@ export default function TeacherBooksScreen() {
                       />
                     ) : (
                       <LinearGradient
-                        colors={["#F1EBFF", "#DFD3FF", "#CBB6FF"]}
+                        colors={[C.pinkSoft, C.lavender]}
                         start={{ x: 0, y: 0 }}
                         end={{ x: 1, y: 1 }}
                         style={s.coverFallback}
                       >
-                        <View style={s.fallbackIcon}>
-                          <Feather
-                            name={isLink ? "link" : "book-open"}
-                            size={30}
-                            color={C.purple}
-                          />
-                        </View>
+                        <Feather name="book" size={32} color={C.pinkDark} />
                       </LinearGradient>
                     )}
-
-                    {/* Source Type Tag */}
-                    <View
-                      style={[
-                        s.sourcePill,
-                        isLink ? s.sourcePillLink : s.sourcePillFile,
-                      ]}
-                    >
-                      <Feather
-                        name={isLink ? "link-2" : "file-text"}
-                        size={10}
-                        color={isLink ? C.green : C.purple}
-                      />
-                      <Text
-                        style={[
-                          s.sourcePillText,
-                          { color: isLink ? C.green : C.purple },
-                        ]}
-                      >
-                        {isLink ? "Link" : "PDF"}
-                      </Text>
-                    </View>
                   </View>
 
-                  <View style={s.bookInfo}>
-                    <Text style={s.bookSubject} numberOfLines={1}>
-                      {subjectName}
-                    </Text>
-
+                  <View style={s.titleBox}>
                     <Text style={s.bookName} numberOfLines={2}>
                       {book.name}
                     </Text>
-
-                    <View style={s.metaRow}>
-                      <Feather
-                        name={isLink ? "globe" : "hard-drive"}
-                        size={11}
-                        color={C.muted}
-                      />
-                      <Text style={s.metaText} numberOfLines={1}>
-                        {sizeLabel(book.file_size, isLink)}
-                      </Text>
-                    </View>
-
-                    <View style={s.readRow}>
-                      <Text style={s.readText}>Read Book</Text>
-                      <Feather name="arrow-right" size={13} color={C.purple} />
-                    </View>
                   </View>
                 </TouchableOpacity>
               );
@@ -580,28 +527,15 @@ export default function TeacherBooksScreen() {
 
 const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: C.bg },
-  center: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 12,
-    backgroundColor: C.bg,
+  skeletonBase: {
+    backgroundColor: C.skeleton,
   },
-  loaderBadge: {
-    width: 60,
-    height: 60,
-    borderRadius: 18,
-    backgroundColor: C.lavender,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  muted: { color: C.muted, fontSize: 13, fontWeight: "600" },
 
   header: {
     paddingHorizontal: 18,
     paddingBottom: 20,
-    borderBottomLeftRadius: 24,
-    borderBottomRightRadius: 24,
+    borderBottomLeftRadius: 26,
+    borderBottomRightRadius: 26,
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
@@ -609,26 +543,28 @@ const s = StyleSheet.create({
   back: {
     width: 40,
     height: 40,
-    borderRadius: 12,
+    borderRadius: 13,
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.24)",
-    backgroundColor: "rgba(255,255,255,0.12)",
+    borderColor: "rgba(255,255,255,0.26)",
+    backgroundColor: "rgba(255,255,255,0.16)",
     alignItems: "center",
     justifyContent: "center",
   },
   eyebrow: {
-    color: "#E9DDFF",
+    color: "#FFE0EC",
     fontSize: 9,
     fontWeight: "900",
-    letterSpacing: 1.3,
+    letterSpacing: 1.5,
   },
   title: { color: C.white, fontSize: 22, fontWeight: "900", marginTop: 2 },
-  headerSub: { color: "#F0EAFE", fontSize: 12, marginTop: 2 },
+  headerSub: { color: "#F7E6FF", fontSize: 12, fontWeight: "600", marginTop: 2 },
   headerIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 14,
+    width: 40,
+    height: 40,
+    borderRadius: 13,
     backgroundColor: "rgba(255,255,255,0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.26)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -644,26 +580,26 @@ const s = StyleSheet.create({
     marginBottom: 14,
   },
   errorText: { color: C.red, flex: 1, fontSize: 12 },
-  retry: { color: C.purple, fontWeight: "900" },
+  retry: { color: C.pinkDark, fontWeight: "900" },
 
   label: {
     color: C.muted,
     fontSize: 10,
     fontWeight: "900",
-    letterSpacing: 1.1,
+    letterSpacing: 1.2,
     marginBottom: 8,
   },
   chips: { gap: 8, paddingBottom: 4 },
   chip: {
     paddingHorizontal: 15,
-    paddingVertical: 10,
-    borderRadius: 12,
+    paddingVertical: 9,
+    borderRadius: 999,
     backgroundColor: C.white,
     borderWidth: 1,
     borderColor: C.border,
   },
-  chipActive: { backgroundColor: C.purple, borderColor: C.purple },
-  chipText: { color: C.navy, fontSize: 13, fontWeight: "800" },
+  chipActive: { backgroundColor: C.pink, borderColor: C.pink },
+  chipText: { color: C.navy, fontSize: 12.5, fontWeight: "800" },
   chipTextActive: { color: C.white },
 
   searchBox: {
@@ -673,25 +609,18 @@ const s = StyleSheet.create({
     backgroundColor: C.white,
     borderWidth: 1,
     borderColor: C.border,
-    borderRadius: 13,
+    borderRadius: 14,
     paddingHorizontal: 13,
     marginTop: 14,
-    marginBottom: 18,
+    marginBottom: 6,
   },
-  searchInput: { flex: 1, minHeight: 44, color: C.navy, fontSize: 13 },
-
-  subjectChips: { gap: 8, paddingBottom: 6 },
-  subjectChip: {
-    borderRadius: 11,
-    backgroundColor: C.white,
-    borderWidth: 1,
-    borderColor: C.border,
-    paddingHorizontal: 13,
-    paddingVertical: 8,
+  searchInput: {
+    flex: 1,
+    minHeight: 44,
+    color: C.navy,
+    fontSize: 13,
+    fontWeight: "600",
   },
-  subjectChipActive: { backgroundColor: C.lavender, borderColor: "#C4B5FD" },
-  subjectChipText: { color: C.navy, fontSize: 12, fontWeight: "700" },
-  subjectChipTextActive: { color: C.purple, fontWeight: "800" },
 
   booksHeading: {
     flexDirection: "row",
@@ -702,14 +631,13 @@ const s = StyleSheet.create({
     marginBottom: 12,
   },
   sectionTitle: { color: C.navy, fontSize: 17, fontWeight: "900" },
-  sectionSub: { color: C.muted, fontSize: 12, marginTop: 2 },
   countPill: {
-    backgroundColor: C.lavender,
+    backgroundColor: C.pinkSoft,
     borderRadius: 10,
     paddingHorizontal: 11,
-    paddingVertical: 6,
+    paddingVertical: 5,
   },
-  countText: { color: C.purple, fontSize: 12, fontWeight: "900" },
+  countText: { color: C.pinkDark, fontSize: 12, fontWeight: "900" },
 
   bookGrid: {
     flexDirection: "row",
@@ -718,16 +646,20 @@ const s = StyleSheet.create({
   },
   bookCard: {
     backgroundColor: C.white,
-    borderRadius: 17,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: C.border,
     overflow: "hidden",
+    shadowColor: C.purpleDark,
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 2,
   },
   cover: {
-    height: 168,
+    width: "100%",
+    aspectRatio: 0.78,
     backgroundColor: C.lavender,
-    position: "relative",
-    overflow: "hidden",
   },
   coverImage: {
     width: "100%",
@@ -738,77 +670,16 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  fallbackIcon: {
-    width: 60,
-    height: 60,
-    borderRadius: 18,
-    backgroundColor: "rgba(255,255,255,0.7)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  sourcePill: {
-    position: "absolute",
-    left: 9,
-    top: 9,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  sourcePillFile: {
-    backgroundColor: "rgba(255,255,255,0.92)",
-  },
-  sourcePillLink: {
-    backgroundColor: "rgba(234,248,241,0.95)",
-  },
-  sourcePillText: {
-    fontSize: 10,
-    fontWeight: "800",
-  },
-
-  bookInfo: {
-    padding: 12,
-  },
-  bookSubject: {
-    color: C.purple,
-    fontSize: 10,
-    fontWeight: "800",
-    textTransform: "uppercase",
-    letterSpacing: 0.4,
+  titleBox: {
+    paddingHorizontal: 11,
+    paddingVertical: 11,
+    backgroundColor: C.white,
   },
   bookName: {
     color: C.navy,
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: "800",
-    lineHeight: 19,
-    minHeight: 38,
-    marginTop: 4,
-  },
-  metaRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    marginTop: 7,
-  },
-  metaText: {
-    color: C.muted,
-    fontSize: 11,
-  },
-  readRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    borderTopWidth: 1,
-    borderTopColor: C.border,
-    paddingTop: 9,
-    marginTop: 10,
-  },
-  readText: {
-    color: C.purple,
-    fontSize: 12,
-    fontWeight: "800",
+    lineHeight: 18,
   },
 
   empty: {
@@ -824,7 +695,7 @@ const s = StyleSheet.create({
     width: 54,
     height: 54,
     borderRadius: 16,
-    backgroundColor: C.lavender,
+    backgroundColor: C.pinkSoft,
     alignItems: "center",
     justifyContent: "center",
   },

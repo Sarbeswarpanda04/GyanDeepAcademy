@@ -10,16 +10,18 @@ import {
   Animated,
   Easing,
   Image,
+  Linking,
   Pressable,
   RefreshControl,
   ScrollView,
   StatusBar,
   StyleSheet,
   Text,
+  TouchableOpacity,
   View,
   useWindowDimensions,
 } from "react-native";
-import { Feather, Ionicons } from "@expo/vector-icons";
+import { Feather, FontAwesome5, Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { router, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -35,6 +37,9 @@ const C = {
   purpleBright: "#4C02F7",
   purpleLight: "#EDE7FF",
   purplePale: "#F7F3FF",
+  pink: "#E94D88",
+  pinkDark: "#C82D69",
+  pinkLight: "#FCE8F1",
   blue: "#0284C7",
   blueLight: "#E0F2FE",
   background: "#F4F3FF",
@@ -60,10 +65,19 @@ type Action = {
   iconColor: string;
 };
 
+type BatchAttendanceSummary = {
+  id: string;
+  name: string;
+  present: number;
+  total: number;
+};
+
 type Metrics = {
   todayCollection: number;
+  weekCollection: number;
   present: number;
   attendanceTotal: number;
+  topBatches: BatchAttendanceSummary[];
   pendingFees: number;
   students: number;
   batches: number;
@@ -106,10 +120,31 @@ type BillingPeriod = {
   dueDate: string;
 };
 
+type BatchRow = {
+  id: string;
+  name: string;
+};
+
+type AttendanceRow = {
+  id: string;
+  status: string;
+  student_id: string;
+  batch_id: string | null;
+};
+
+type SocialLinkItem = {
+  id: string;
+  platform: string;
+  url: string;
+  is_active: boolean;
+};
+
 const EMPTY_METRICS: Metrics = {
   todayCollection: 0,
+  weekCollection: 0,
   present: 0,
   attendanceTotal: 0,
+  topBatches: [],
   pendingFees: 0,
   students: 0,
   batches: 0,
@@ -198,6 +233,13 @@ const INSTITUTE_ACTIONS: Action[] = [
     iconColor: C.green,
   },
   {
+    title: "Chat",
+    icon: "chatbubble",
+    route: "/chat",
+    color: "#E0F2FE",
+    iconColor: "#00901d",
+  },
+  {
     title: "Books Library",
     icon: "library",
     route: "/books",
@@ -224,6 +266,13 @@ const INSTITUTE_ACTIONS: Action[] = [
     route: "/whatsapp-groups",
     color: "#E7F8ED",
     iconColor: "#16A34A",
+  },
+  {
+    title: "Social Media",
+    icon: "share-social",
+    route: "/social-media",
+    color: C.pinkLight,
+    iconColor: C.pinkDark,
   },
   {
     title: "Birthdays",
@@ -254,10 +303,11 @@ const INSTITUTE_ACTIONS: Action[] = [
     iconColor: C.purple,
   },
   {
-    title: "Reports",
-    icon: "bar-chart",
-    color: C.goldLight,
-    iconColor: C.gold,
+    title: "Splash Screen",
+    icon: "image",
+    route: "/splash-screen",
+    color: "#F0F9FF",
+    iconColor: "#0284C7",
   },
   {
     title: "Team Access",
@@ -284,6 +334,13 @@ function dateString(date: Date) {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+function startOfWeekString(now: Date) {
+  const mondayOffset = (now.getDay() + 6) % 7;
+  return dateString(
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() - mondayOffset),
+  );
 }
 
 function safeAmount(value: number | string | null | undefined): number {
@@ -443,6 +500,112 @@ function calculatePendingFees(
   return Math.max(0, totalPending);
 }
 
+function summarizeBatchAttendance(
+  batches: BatchRow[],
+  rows: AttendanceRow[],
+): {
+  topBatches: BatchAttendanceSummary[];
+  totalPresent: number;
+  totalTracked: number;
+} {
+  const topTwo = batches.slice(0, 2);
+
+  const summaries = topTwo.map((batch) => {
+    const batchRows = rows.filter((row) => row.batch_id === batch.id);
+    const studentsTracked = new Set<string>();
+    const studentsPresent = new Set<string>();
+
+    for (const row of batchRows) {
+      if (!row.student_id) continue;
+      studentsTracked.add(row.student_id);
+      if (row.status === "present" || row.status === "late") {
+        studentsPresent.add(row.student_id);
+      }
+    }
+
+    return {
+      id: batch.id,
+      name: batch.name,
+      present: studentsPresent.size,
+      total: studentsTracked.size,
+    };
+  });
+
+  const totalPresent = summaries.reduce((sum, b) => sum + b.present, 0);
+  const totalTracked = summaries.reduce((sum, b) => sum + b.total, 0);
+
+  return {
+    topBatches: summaries,
+    totalPresent,
+    totalTracked,
+  };
+}
+
+function normalizeExternalUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  const candidate = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function getSocialStyle(platform: string) {
+  switch (platform.trim().toLowerCase()) {
+    case "youtube":
+      return { color: "#DC2626", bg: "#FEE2E2" };
+    case "instagram":
+      return { color: "#D946EF", bg: "#FAE8FF" };
+    case "whatsapp_channel":
+    case "whatsapp":
+      return { color: "#16A34A", bg: "#DCFCE7" };
+    case "telegram":
+      return { color: "#0284C7", bg: "#E0F2FE" };
+    case "facebook":
+      return { color: "#2563EB", bg: "#DBEAFE" };
+    case "x":
+    case "twitter":
+      return { color: C.text, bg: "#F3F4F6" };
+    default:
+      return { color: C.pinkDark, bg: C.pinkLight };
+  }
+}
+
+function SocialFooterIcon({
+  platform,
+  color,
+}: {
+  platform: string;
+  color: string;
+}) {
+  switch (platform.trim().toLowerCase()) {
+    case "youtube":
+      return <FontAwesome5 name="youtube" size={16} color={color} />;
+    case "instagram":
+      return <FontAwesome5 name="instagram" size={16} color={color} />;
+    case "whatsapp_channel":
+    case "whatsapp":
+      return <FontAwesome5 name="whatsapp" size={16} color={color} />;
+    case "telegram":
+      return <FontAwesome5 name="telegram" size={16} color={color} />;
+    case "facebook":
+      return <FontAwesome5 name="facebook" size={16} color={color} />;
+    case "x":
+    case "twitter":
+      return <FontAwesome5 name="twitter" size={15} color={color} />;
+    default:
+      return <Feather name="globe" size={15} color={color} />;
+  }
+}
+
 function openSection(title: string, route?: string) {
   if (route) {
     router.navigate(route as never);
@@ -494,9 +657,9 @@ function MetricSkeleton() {
         <View key={item} style={styles.heroCard}>
           <SkeletonBlock width="65%" height={14} />
           <View style={{ height: 14 }} />
-          <SkeletonBlock width="80%" height={28} />
-          <View style={{ height: 10 }} />
-          <SkeletonBlock width="55%" height={11} />
+          <SkeletonBlock width="80%" height={26} />
+          <View style={{ height: 12 }} />
+          <SkeletonBlock width="70%" height={18} />
         </View>
       ))}
     </View>
@@ -546,6 +709,7 @@ export default function DashboardScreen() {
   const insets = useSafeAreaInsets();
 
   const [metrics, setMetrics] = useState<Metrics>(EMPTY_METRICS);
+  const [socialLinks, setSocialLinks] = useState<SocialLinkItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -554,15 +718,14 @@ export default function DashboardScreen() {
     message: string;
   } | null>(null);
 
-  // Responsive grid calculations without space-between trailing row gaps
   const contentPadding = 16;
-  const cardPadding = 14;
-  const tileGap = 10;
+  const cardPadding = 12;
   const tileAreaWidth = width - contentPadding * 2 - (cardPadding + 1) * 2;
 
-  const manageColumns = width >= 680 ? 4 : 3;
+  const manageColumns = 4;
+  const manageGap = 8;
   const manageTileWidth = Math.floor(
-    (tileAreaWidth - tileGap * (manageColumns - 1)) / manageColumns,
+    (tileAreaWidth - manageGap * (manageColumns - 1)) / manageColumns,
   );
 
   const quickColumns = 4;
@@ -601,6 +764,7 @@ export default function DashboardScreen() {
 
       if (!memberships?.length) {
         setMetrics(EMPTY_METRICS);
+        setSocialLinks([]);
         setAlert({
           type: "error",
           message:
@@ -611,6 +775,7 @@ export default function DashboardScreen() {
 
       if (memberships.length > 1) {
         setMetrics(EMPTY_METRICS);
+        setSocialLinks([]);
         setAlert({
           type: "error",
           message:
@@ -622,6 +787,7 @@ export default function DashboardScreen() {
       const instituteId = memberships[0].institute_id;
       const now = new Date();
       const today = dateString(now);
+      const weekStart = startOfWeekString(now);
 
       const monthStart = dateString(
         new Date(now.getFullYear(), now.getMonth(), 1),
@@ -633,9 +799,11 @@ export default function DashboardScreen() {
       const [
         studentsResult,
         batchesResult,
+        topBatchesResult,
         attendanceResult,
         feesResult,
         feeStudentsResult,
+        socialResult,
       ] = await Promise.all([
         supabase
           .from("institute_students")
@@ -650,8 +818,15 @@ export default function DashboardScreen() {
           .eq("is_active", true),
 
         supabase
+          .from("institute_batches")
+          .select("id,name")
+          .eq("institute_id", instituteId)
+          .eq("is_active", true)
+          .limit(2),
+
+        supabase
           .from("institute_attendance_records")
-          .select("id,status")
+          .select("id,status,student_id,batch_id")
           .eq("institute_id", instituteId)
           .eq("attendance_date", today),
 
@@ -664,17 +839,32 @@ export default function DashboardScreen() {
           .from("institute_students")
           .select("id,admission_date,status")
           .eq("institute_id", instituteId),
+
+        supabase
+          .from("institute_social_links")
+          .select("id,platform,url,is_active")
+          .eq("institute_id", instituteId)
+          .eq("is_active", true)
+          .order("sort_order", { ascending: true }),
       ]);
 
       const queryError = [
         studentsResult.error,
         batchesResult.error,
+        topBatchesResult.error,
         attendanceResult.error,
         feesResult.error,
         feeStudentsResult.error,
       ].find(Boolean);
 
       if (queryError) throw queryError;
+
+      if (socialResult.error) {
+        console.warn(
+          "[dashboard] Could not load social links:",
+          socialResult.error.message,
+        );
+      }
 
       const fees: StudentFee[] = (feesResult.data ?? []) as StudentFee[];
       const feeStudents: FeeStudent[] = (feeStudentsResult.data ??
@@ -696,13 +886,22 @@ export default function DashboardScreen() {
         paymentRows = (data ?? []) as FeePayment[];
       }
 
-      const todayAttendance = attendanceResult.data ?? [];
-      const present = todayAttendance.filter(
-        (row) => row.status === "present" || row.status === "late",
-      ).length;
+      const todayAttendance = (attendanceResult.data ?? []) as AttendanceRow[];
+      const topBatchRows = (topBatchesResult.data ?? []) as BatchRow[];
+      const batchSummary = summarizeBatchAttendance(
+        topBatchRows,
+        todayAttendance,
+      );
 
       const todaysPayments = paymentRows.filter(
         (row) => row.payment_date === today,
+      );
+
+      const weeklyPayments = paymentRows.filter(
+        (row) =>
+          row.payment_date !== null &&
+          row.payment_date >= weekStart &&
+          row.payment_date <= today,
       );
 
       const monthlyPayments = paymentRows.filter(
@@ -713,6 +912,7 @@ export default function DashboardScreen() {
       );
 
       const todayCollection = sumPayments(todaysPayments);
+      const weekCollection = sumPayments(weeklyPayments);
       const monthCollection = sumPayments(monthlyPayments);
       const pendingFees = calculatePendingFees(
         fees,
@@ -721,10 +921,17 @@ export default function DashboardScreen() {
         now,
       );
 
+      const validSocial = (
+        (socialResult.data ?? []) as SocialLinkItem[]
+      ).filter((item) => item.is_active && normalizeExternalUrl(item.url));
+
+      setSocialLinks(validSocial);
       setMetrics({
         todayCollection,
-        present,
-        attendanceTotal: todayAttendance.length,
+        weekCollection,
+        present: batchSummary.totalPresent,
+        attendanceTotal: batchSummary.totalTracked,
+        topBatches: batchSummary.topBatches,
         pendingFees,
         students: studentsResult.count ?? 0,
         batches: batchesResult.count ?? 0,
@@ -754,10 +961,15 @@ export default function DashboardScreen() {
     void loadDashboard(false);
   }, [loadDashboard]);
 
-  const attendancePercent =
-    metrics.attendanceTotal > 0
-      ? Math.round((metrics.present / metrics.attendanceTotal) * 100)
-      : 0;
+  const handleOpenSocial = async (rawUrl: string) => {
+    const target = normalizeExternalUrl(rawUrl);
+    if (!target) return;
+    try {
+      await Linking.openURL(target);
+    } catch {
+      Alert.alert("Unable to open link", "Could not open this social link.");
+    }
+  };
 
   return (
     <View style={styles.screen}>
@@ -802,7 +1014,6 @@ export default function DashboardScreen() {
           />
         }
       >
-        {/* Overview KPI Section */}
         {loading ? (
           <>
             <MetricSkeleton />
@@ -823,88 +1034,113 @@ export default function DashboardScreen() {
           <>
             {/* Two Split Hero Cards */}
             <View style={styles.heroGrid}>
+              {/* Left Card: Horizontally split into Today Collection & This Week Collection */}
               <Pressable
                 accessibilityRole="button"
-                onPress={() => openSection("Today's collection", "/fees")}
+                onPress={() => openSection("Fee collection", "/fees")}
                 style={({ pressed }) => [
                   styles.heroCard,
-                  pressed && { opacity: 0.92 },
+                  pressed && { opacity: 0.94 },
                 ]}
               >
-                <View style={styles.heroTopRow}>
-                  <View
-                    style={[
-                      styles.heroIconBadge,
-                      { backgroundColor: C.greenLight },
-                    ]}
-                  >
-                    <Ionicons name="cash" size={18} color={C.green} />
+                <View style={styles.splitTopHalf}>
+                  <View style={styles.splitRowHeader}>
+                    <Text style={styles.splitMiniLabel}>TODAY COLLECTION</Text>
+                    <View
+                      style={[
+                        styles.miniBadge,
+                        { backgroundColor: C.greenLight },
+                      ]}
+                    >
+                      <Ionicons name="cash" size={12} color={C.green} />
+                    </View>
                   </View>
-                  <View
-                    style={[styles.heroPill, { backgroundColor: C.greenLight }]}
+                  <Text
+                    style={[styles.splitPrimaryAmount, { color: C.green }]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
                   >
-                    <Text style={[styles.heroPillText, { color: C.green }]}>
-                      TODAY
-                    </Text>
-                  </View>
-                </View>
-
-                <Text
-                  style={[styles.heroAmount, { color: C.green }]}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                >
-                  {formatRupees(metrics.todayCollection)}
-                </Text>
-
-                <Text style={styles.heroLabel}>Today's Collection</Text>
-                <Text style={styles.heroSub}>Fee receipts logged</Text>
-              </Pressable>
-
-              <Pressable
-                accessibilityRole="button"
-                onPress={() =>
-                  openSection("Today's attendance", "/attendance")
-                }
-                style={({ pressed }) => [
-                  styles.heroCard,
-                  pressed && { opacity: 0.92 },
-                ]}
-              >
-                <View style={styles.heroTopRow}>
-                  <View
-                    style={[
-                      styles.heroIconBadge,
-                      { backgroundColor: C.purpleLight },
-                    ]}
-                  >
-                    <Ionicons
-                      name="checkmark-done-circle"
-                      size={19}
-                      color={C.purple}
-                    />
-                  </View>
-                  <View
-                    style={[
-                      styles.heroPill,
-                      { backgroundColor: C.purpleLight },
-                    ]}
-                  >
-                    <Text style={[styles.heroPillText, { color: C.purple }]}>
-                      {attendancePercent}%
-                    </Text>
-                  </View>
-                </View>
-
-                <View style={styles.heroCountRow}>
-                  <Text style={styles.heroCount}>{metrics.present}</Text>
-                  <Text style={styles.heroDenominator}>
-                    / {metrics.attendanceTotal}
+                    {formatRupees(metrics.todayCollection)}
                   </Text>
                 </View>
 
-                <Text style={styles.heroLabel}>Students Present</Text>
-                <Text style={styles.heroSub}>Tap to mark attendance</Text>
+                <View style={styles.horizontalSplitDivider} />
+
+                <View style={styles.splitBottomHalf}>
+                  <View style={styles.splitRowHeader}>
+                    <Text style={styles.splitMiniLabel}>THIS WEEK</Text>
+                    <View
+                      style={[
+                        styles.miniBadge,
+                        { backgroundColor: C.purpleLight },
+                      ]}
+                    >
+                      <Ionicons
+                        name="calendar-outline"
+                        size={12}
+                        color={C.purple}
+                      />
+                    </View>
+                  </View>
+                  <Text
+                    style={[styles.splitSecondaryAmount, { color: C.text }]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                  >
+                    {formatRupees(metrics.weekCollection)}
+                  </Text>
+                </View>
+              </Pressable>
+
+              {/* Right Card: Horizontally split to show max 2 batches attendance as a whole */}
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => openSection("Attendance", "/attendance")}
+                style={({ pressed }) => [
+                  styles.heroCard,
+                  pressed && { opacity: 0.94 },
+                ]}
+              >
+                <View style={styles.attendanceCardHeader}>
+                  <Text style={styles.splitMiniLabel}>STUDENTS PRESENT</Text>
+                  <View style={styles.heroCountRow}>
+                    <Text style={styles.miniCount}>{metrics.present}</Text>
+                    <Text style={styles.miniDenom}>
+                      /{metrics.attendanceTotal}
+                    </Text>
+                  </View>
+                </View>
+
+                {metrics.topBatches.length === 0 ? (
+                  <View style={styles.emptyBatchSplit}>
+                    <Text style={styles.emptyBatchText}>No active batches</Text>
+                  </View>
+                ) : (
+                  metrics.topBatches.map((batch, index) => {
+                    const pct =
+                      batch.total > 0
+                        ? Math.round((batch.present / batch.total) * 100)
+                        : 0;
+                    return (
+                      <React.Fragment key={batch.id}>
+                        {index > 0 ? (
+                          <View style={styles.horizontalSplitDivider} />
+                        ) : null}
+                        <View style={styles.batchSplitRow}>
+                          <Text style={styles.batchSplitName} numberOfLines={1}>
+                            {batch.name}
+                          </Text>
+                          <View style={styles.batchSplitRight}>
+                            <Text style={styles.batchSplitValue}>
+                              {batch.present}/{batch.total}
+                            </Text>
+                            <Text style={styles.batchSplitPct}>{pct}%</Text>
+                          </View>
+                        </View>
+                      </React.Fragment>
+                    );
+                  })
+                )}
               </Pressable>
             </View>
 
@@ -955,9 +1191,7 @@ export default function DashboardScreen() {
 
               <Pressable
                 style={styles.secondarySummaryItem}
-                onPress={() =>
-                  openSection("This month's collection", "/fees")
-                }
+                onPress={() => openSection("This month's collection", "/fees")}
                 accessibilityRole="button"
               >
                 <View style={styles.metricIconRow}>
@@ -1028,13 +1262,13 @@ export default function DashboardScreen() {
           </View>
         </View>
 
-        {/* Manage Institute (3-Column Grid) */}
+        {/* Manage Institute (4-Column Grid) */}
         <View style={styles.sectionCard}>
           <View style={styles.sectionHeadingRow}>
             <View>
               <Text style={styles.sectionTitle}>Manage institute</Text>
               <Text style={styles.sectionSubtitle}>
-                Academics, staff, communication & finance
+                Academics, staff, social links & finance
               </Text>
             </View>
             <View
@@ -1044,7 +1278,7 @@ export default function DashboardScreen() {
             </View>
           </View>
 
-          <View style={[styles.tilesGrid, { gap: tileGap }]}>
+          <View style={[styles.tilesGrid, { gap: manageGap }]}>
             {instituteActions.map((item) => (
               <AnimatedCard
                 key={item.title}
@@ -1059,15 +1293,19 @@ export default function DashboardScreen() {
                 <View
                   style={[
                     styles.tileIcon,
+                    styles.manageTileIcon,
                     {
                       backgroundColor: item.color,
                       borderColor: `${item.iconColor}22`,
                     },
                   ]}
                 >
-                  <Ionicons name={item.icon} size={24} color={item.iconColor} />
+                  <Ionicons name={item.icon} size={20} color={item.iconColor} />
                 </View>
-                <Text style={styles.tileTitle} numberOfLines={2}>
+                <Text
+                  style={[styles.tileTitle, styles.manageTileTitle]}
+                  numberOfLines={2}
+                >
                   {item.title}
                 </Text>
               </AnimatedCard>
@@ -1075,7 +1313,7 @@ export default function DashboardScreen() {
           </View>
         </View>
 
-        {/* Brand Footer */}
+        {/* Brand Footer with Database Social Icons */}
         <View style={styles.footerWrap}>
           <View style={styles.footerBrandRow}>
             <View style={styles.footerLogoContainer}>
@@ -1090,6 +1328,32 @@ export default function DashboardScreen() {
 
           <Text style={styles.footerBrand}>GyanDeep Academy</Text>
           <Text style={styles.footerSubtitle}>Coaching Management System</Text>
+
+          {socialLinks.length > 0 ? (
+            <View style={styles.footerSocialRow}>
+              {socialLinks.map((link) => {
+                const palette = getSocialStyle(link.platform);
+                return (
+                  <TouchableOpacity
+                    key={link.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={link.platform}
+                    style={[
+                      styles.footerSocialBtn,
+                      { backgroundColor: palette.bg },
+                    ]}
+                    onPress={() => void handleOpenSocial(link.url)}
+                    activeOpacity={0.78}
+                  >
+                    <SocialFooterIcon
+                      platform={link.platform}
+                      color={palette.color}
+                    />
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          ) : null}
 
           <View style={styles.footerDivider} />
 
@@ -1135,68 +1399,116 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     borderWidth: 1,
     borderColor: C.border,
-    padding: 15,
+    padding: 13,
+    justifyContent: "space-between",
     shadowColor: C.purpleDark,
     shadowOffset: { width: 0, height: 5 },
     shadowOpacity: 0.055,
     shadowRadius: 12,
     elevation: 2,
   },
-  heroTopRow: {
+  splitTopHalf: {
+    paddingBottom: 9,
+  },
+  splitBottomHalf: {
+    paddingTop: 9,
+  },
+  horizontalSplitDivider: {
+    height: 1,
+    backgroundColor: C.border,
+  },
+  splitRowHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 14,
+    gap: 6,
   },
-  heroIconBadge: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
+  splitMiniLabel: {
+    color: C.muted,
+    fontSize: 9.5,
+    fontWeight: "800",
+    letterSpacing: 0.5,
+    flexShrink: 1,
+  },
+  miniBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 8,
     alignItems: "center",
     justifyContent: "center",
   },
-  heroPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  heroPillText: {
-    fontSize: 10,
+  splitPrimaryAmount: {
+    fontSize: 20,
     fontWeight: "900",
-    letterSpacing: 0.4,
+    letterSpacing: -0.5,
+    marginTop: 4,
   },
-  heroAmount: {
-    fontSize: 23,
+  splitSecondaryAmount: {
+    fontSize: 16.5,
     fontWeight: "900",
-    letterSpacing: -0.6,
+    letterSpacing: -0.4,
+    marginTop: 4,
+  },
+
+  // Batch Attendance Split Card
+  attendanceCardHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingBottom: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: C.border,
   },
   heroCountRow: {
     flexDirection: "row",
     alignItems: "baseline",
-    gap: 4,
+    gap: 2,
   },
-  heroCount: {
-    color: C.text,
-    fontSize: 25,
+  miniCount: {
+    color: C.purple,
+    fontSize: 14,
     fontWeight: "900",
-    letterSpacing: -0.5,
   },
-  heroDenominator: {
-    color: C.muted,
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  heroLabel: {
-    color: C.text,
-    fontSize: 12.5,
-    fontWeight: "800",
-    marginTop: 6,
-  },
-  heroSub: {
+  miniDenom: {
     color: C.muted,
     fontSize: 10.5,
-    fontWeight: "500",
-    marginTop: 2,
+    fontWeight: "700",
+  },
+  batchSplitRow: {
+    paddingVertical: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 6,
+  },
+  batchSplitName: {
+    flex: 1,
+    color: C.text,
+    fontSize: 11.5,
+    fontWeight: "800",
+  },
+  batchSplitRight: {
+    alignItems: "flex-end",
+  },
+  batchSplitValue: {
+    color: C.green,
+    fontSize: 12,
+    fontWeight: "900",
+  },
+  batchSplitPct: {
+    color: C.muted,
+    fontSize: 9.5,
+    fontWeight: "700",
+  },
+  emptyBatchSplit: {
+    paddingVertical: 18,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  emptyBatchText: {
+    color: C.muted,
+    fontSize: 11,
+    fontWeight: "600",
   },
 
   // 3-Column Pulse Card
@@ -1263,7 +1575,7 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     borderWidth: 1,
     borderColor: C.border,
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     paddingTop: 17,
     paddingBottom: 15,
     shadowColor: C.purpleDark,
@@ -1277,6 +1589,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
     marginBottom: 16,
+    paddingHorizontal: 2,
   },
   sectionTitle: {
     color: C.text,
@@ -1308,25 +1621,22 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
   },
   tile: {
-    borderRadius: 19,
+    borderRadius: 17,
     borderWidth: 1,
     borderColor: C.border,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 6,
-    paddingVertical: 12,
+    paddingHorizontal: 4,
+    paddingVertical: 10,
     overflow: "hidden",
   },
   quickActionTile: {
-    minHeight: 98,
-    paddingHorizontal: 4,
-    paddingVertical: 10,
-    borderRadius: 17,
+    minHeight: 96,
     backgroundColor: C.purplePale,
   },
   manageTile: {
-    minHeight: 118,
-    paddingVertical: 13,
+    minHeight: 100,
+    paddingVertical: 10,
   },
   pressableFill: {
     flex: 1,
@@ -1335,14 +1645,14 @@ const styles = StyleSheet.create({
     width: "100%",
   },
   tileIcon: {
-    width: 50,
-    height: 50,
-    borderRadius: 16,
+    width: 46,
+    height: 46,
+    borderRadius: 15,
     borderWidth: 1,
     borderColor: "transparent",
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 9,
+    marginBottom: 8,
   },
   quickActionIcon: {
     width: 40,
@@ -1350,14 +1660,25 @@ const styles = StyleSheet.create({
     borderRadius: 13,
     marginBottom: 7,
   },
+  manageTileIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    marginBottom: 7,
+  },
   tileTitle: {
     color: C.text,
-    fontSize: 11.5,
-    lineHeight: 15,
+    fontSize: 11,
+    lineHeight: 14,
     fontWeight: "800",
     textAlign: "center",
   },
   quickActionTitle: {
+    fontSize: 10,
+    lineHeight: 13,
+    paddingHorizontal: 1,
+  },
+  manageTileTitle: {
     fontSize: 10,
     lineHeight: 13,
     paddingHorizontal: 1,
@@ -1413,6 +1734,22 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     marginTop: 3,
     textAlign: "center",
+  },
+  footerSocialRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: 10,
+    marginTop: 12,
+    paddingHorizontal: 16,
+  },
+  footerSocialBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
   },
   footerDivider: {
     width: 44,

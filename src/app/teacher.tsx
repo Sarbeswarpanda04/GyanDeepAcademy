@@ -1,6 +1,7 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
+  Animated,
+  Easing,
   Image,
   Linking,
   Pressable,
@@ -26,6 +27,7 @@ const PURPLE = "#611CD0";
 const PURPLE_DARK = "#44109D";
 const PURPLE_BRIGHT = "#4C02F7";
 const LAVENDER = "#EDE7FF";
+const LAVENDER_SOFT = "#F6F2FF";
 const BG = "#F3F3FF";
 const MUTED = "#6B7280";
 const BORDER = "#E8E3F5";
@@ -33,6 +35,8 @@ const WHITE = "#FFFFFF";
 const GREEN = "#16845D";
 const GREEN_SOFT = "#E7F8F0";
 const WHATSAPP = "#168A52";
+const SKELETON_BASE = "#E8E1F8";
+const SKELETON_HIGHLIGHT = "#F7F4FF";
 
 type Staff = {
   id: string;
@@ -62,6 +66,82 @@ function getInitials(name: string): string {
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase() ?? "")
     .join("");
+}
+
+function TeacherSkeletonList({ bottomInset }: { bottomInset: number }) {
+  const pulse = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const animation = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, {
+          toValue: 1,
+          duration: 750,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulse, {
+          toValue: 0,
+          duration: 750,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    animation.start();
+    return () => animation.stop();
+  }, [pulse]);
+
+  const highlightOpacity = pulse.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.35, 0.9],
+  });
+
+  const renderBone = (style: object) => (
+    <View style={[styles.skeletonBone, style]}>
+      <Animated.View
+        style={[
+          StyleSheet.absoluteFill,
+          styles.skeletonHighlight,
+          { opacity: highlightOpacity },
+        ]}
+      />
+    </View>
+  );
+
+  return (
+    <ScrollView
+      scrollEnabled={false}
+      showsVerticalScrollIndicator={false}
+      contentContainerStyle={{
+        paddingBottom: Math.max(bottomInset, 16) + 175,
+      }}
+    >
+      {[0, 1, 2, 3].map((idx) => (
+        <View key={idx} style={styles.staffCard}>
+          <View style={styles.staffHeader}>
+            {renderBone({ width: 58, height: 58, borderRadius: 19 })}
+            <View style={{ flex: 1, gap: 7 }}>
+              {renderBone({ width: "62%", height: 16, borderRadius: 6 })}
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                {renderBone({ width: 68, height: 20, borderRadius: 7 })}
+                {renderBone({ width: 92, height: 13, borderRadius: 5 })}
+              </View>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                {renderBone({ width: 108, height: 22, borderRadius: 8 })}
+                {renderBone({ width: 72, height: 22, borderRadius: 8 })}
+              </View>
+            </View>
+            {renderBone({ width: 32, height: 32, borderRadius: 11 })}
+          </View>
+          <View style={styles.contactActions}>
+            {renderBone({ flex: 1, height: 42, borderRadius: 13 })}
+            {renderBone({ flex: 1, height: 42, borderRadius: 13 })}
+          </View>
+        </View>
+      ))}
+    </ScrollView>
+  );
 }
 
 export default function TeacherScreen() {
@@ -218,6 +298,8 @@ export default function TeacherScreen() {
     [rows],
   );
 
+  const hasActiveFilter = query.trim().length > 0 || salaryFilter !== "all";
+
   return (
     <View style={styles.screen}>
       <StatusBar barStyle="light-content" backgroundColor={PURPLE_DARK} />
@@ -253,7 +335,7 @@ export default function TeacherScreen() {
               <Ionicons name="people" size={17} color={WHITE} />
             </View>
             <View>
-              <Text style={styles.statValue}>{rows.length}</Text>
+              <Text style={styles.statValue}>{loading ? "—" : rows.length}</Text>
               <Text style={styles.statLabel}>Active staff</Text>
             </View>
           </View>
@@ -266,7 +348,7 @@ export default function TeacherScreen() {
             </View>
             <View>
               <Text style={styles.statValue}>
-                {money(monthlyPayrollEstimate)}
+                {loading ? "—" : money(monthlyPayrollEstimate)}
               </Text>
               <Text style={styles.statLabel}>Monthly fixed base</Text>
             </View>
@@ -277,7 +359,7 @@ export default function TeacherScreen() {
       <View style={styles.body}>
         {/* Search Input */}
         <View style={styles.searchBox}>
-          <Ionicons name="search" size={18} color={MUTED} />
+          <Ionicons name="search" size={18} color={PURPLE} />
           <TextInput
             value={query}
             onChangeText={setQuery}
@@ -339,11 +421,28 @@ export default function TeacherScreen() {
           </ScrollView>
         </View>
 
-        {loading ? (
-          <View style={styles.center}>
-            <ActivityIndicator size="large" color={PURPLE} />
-            <Text style={styles.emptyText}>Loading teachers…</Text>
+        {!loading && filtered.length > 0 ? (
+          <View style={styles.resultsBar}>
+            <Text style={styles.resultsText}>
+              Showing {filtered.length} of {rows.length}{" "}
+              {rows.length === 1 ? "teacher" : "teachers"}
+            </Text>
+            {hasActiveFilter ? (
+              <TouchableOpacity
+                onPress={() => {
+                  setQuery("");
+                  setSalaryFilter("all");
+                }}
+                hitSlop={6}
+              >
+                <Text style={styles.resetFilterText}>Reset filters</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
+        ) : null}
+
+        {loading ? (
+          <TeacherSkeletonList bottomInset={insets.bottom} />
         ) : filtered.length === 0 ? (
           <ScrollView
             contentContainerStyle={styles.empty}
@@ -363,16 +462,29 @@ export default function TeacherScreen() {
             </View>
 
             <Text style={styles.emptyTitle}>
-              {query || salaryFilter !== "all"
+              {hasActiveFilter
                 ? "No matching teachers"
                 : "No teachers added yet"}
             </Text>
 
             <Text style={styles.emptyText}>
-              {query || salaryFilter !== "all"
+              {hasActiveFilter
                 ? "Try clearing your search or switching salary filters."
                 : "Add your first teacher to manage attendance and salary."}
             </Text>
+
+            {hasActiveFilter ? (
+              <TouchableOpacity
+                style={styles.emptyResetBtn}
+                onPress={() => {
+                  setQuery("");
+                  setSalaryFilter("all");
+                }}
+                activeOpacity={0.82}
+              >
+                <Text style={styles.emptyResetBtnText}>Show all teachers</Text>
+              </TouchableOpacity>
+            ) : null}
           </ScrollView>
         ) : (
           <ScrollView
@@ -407,21 +519,24 @@ export default function TeacherScreen() {
                       router.push(`/teacher-details/${item.id}` as never)
                     }
                   >
-                    {item.photo_url ? (
-                      <Image
-                        source={{ uri: item.photo_url }}
-                        style={styles.avatar}
-                      />
-                    ) : (
-                      <LinearGradient
-                        colors={["#F2ECFF", "#DFD3FF"]}
-                        style={styles.avatarFallback}
-                      >
-                        <Text style={styles.avatarInitials}>
-                          {getInitials(item.full_name)}
-                        </Text>
-                      </LinearGradient>
-                    )}
+                    <View style={styles.avatarContainer}>
+                      {item.photo_url ? (
+                        <Image
+                          source={{ uri: item.photo_url }}
+                          style={styles.avatar}
+                        />
+                      ) : (
+                        <LinearGradient
+                          colors={["#F2ECFF", "#DFD3FF"]}
+                          style={styles.avatarFallback}
+                        >
+                          <Text style={styles.avatarInitials}>
+                            {getInitials(item.full_name)}
+                          </Text>
+                        </LinearGradient>
+                      )}
+                      <View style={styles.activeDot} />
+                    </View>
 
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text style={styles.staffName} numberOfLines={1}>
@@ -435,9 +550,12 @@ export default function TeacherScreen() {
                           </Text>
                         </View>
                         {item.phone ? (
-                          <Text style={styles.staffPhone} numberOfLines={1}>
-                            {item.phone}
-                          </Text>
+                          <View style={styles.phoneInline}>
+                            <Feather name="phone" size={11} color={MUTED} />
+                            <Text style={styles.staffPhone} numberOfLines={1}>
+                              {item.phone}
+                            </Text>
+                          </View>
                         ) : null}
                       </View>
 
@@ -584,6 +702,14 @@ export default function TeacherScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: BG },
 
+  skeletonBone: {
+    backgroundColor: SKELETON_BASE,
+    overflow: "hidden",
+  },
+  skeletonHighlight: {
+    backgroundColor: SKELETON_HIGHLIGHT,
+  },
+
   top: {
     paddingBottom: 20,
     paddingHorizontal: 18,
@@ -690,7 +816,7 @@ const styles = StyleSheet.create({
 
   filterWrap: {
     height: 38,
-    marginBottom: 14,
+    marginBottom: 10,
     justifyContent: "center",
   },
   filterPillsRow: {
@@ -742,6 +868,24 @@ const styles = StyleSheet.create({
     color: WHITE,
   },
 
+  resultsBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 10,
+    paddingHorizontal: 2,
+  },
+  resultsText: {
+    color: MUTED,
+    fontSize: 11.5,
+    fontWeight: "700",
+  },
+  resetFilterText: {
+    color: PURPLE,
+    fontSize: 11.5,
+    fontWeight: "800",
+  },
+
   staffCard: {
     backgroundColor: WHITE,
     borderRadius: 21,
@@ -756,6 +900,22 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   staffHeader: { flexDirection: "row", alignItems: "center", gap: 12 },
+  avatarContainer: {
+    position: "relative",
+    width: 58,
+    height: 58,
+  },
+  activeDot: {
+    position: "absolute",
+    right: -1,
+    bottom: -1,
+    width: 13,
+    height: 13,
+    borderRadius: 7,
+    backgroundColor: "#10B981",
+    borderWidth: 2,
+    borderColor: WHITE,
+  },
   avatar: {
     width: 58,
     height: 58,
@@ -787,7 +947,7 @@ const styles = StyleSheet.create({
   metaRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
+    gap: 8,
     marginTop: 5,
   },
   roleBadge: {
@@ -800,6 +960,12 @@ const styles = StyleSheet.create({
     color: PURPLE,
     fontSize: 10.5,
     fontWeight: "800",
+  },
+  phoneInline: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    flexShrink: 1,
   },
   staffPhone: {
     fontSize: 12,
@@ -825,13 +991,15 @@ const styles = StyleSheet.create({
   },
   salary: { fontSize: 12, fontWeight: "800", color: GREEN },
   holidayBadge: {
-    backgroundColor: "#F3F4F6",
+    backgroundColor: LAVENDER_SOFT,
+    borderWidth: 1,
+    borderColor: BORDER,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 8,
   },
   holidayBadgeText: {
-    color: MUTED,
+    color: NAVY,
     fontSize: 10.5,
     fontWeight: "700",
   },
@@ -839,7 +1007,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 11,
-    backgroundColor: "#F6F2FF",
+    backgroundColor: LAVENDER_SOFT,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -876,7 +1044,6 @@ const styles = StyleSheet.create({
   },
   pressedButton: { opacity: 0.8, transform: [{ scale: 0.98 }] },
 
-  center: { alignItems: "center", paddingTop: 70, gap: 10 },
   empty: {
     flexGrow: 1,
     alignItems: "center",
@@ -906,6 +1073,18 @@ const styles = StyleSheet.create({
     textAlign: "center",
     lineHeight: 20,
     marginTop: 6,
+  },
+  emptyResetBtn: {
+    marginTop: 14,
+    backgroundColor: LAVENDER,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 12,
+  },
+  emptyResetBtnText: {
+    color: PURPLE,
+    fontSize: 12.5,
+    fontWeight: "800",
   },
 
   addButton: {

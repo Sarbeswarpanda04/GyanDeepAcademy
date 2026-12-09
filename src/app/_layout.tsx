@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Stack, router, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
@@ -19,6 +18,7 @@ export default function RootLayout() {
   const mountedRef = useRef(false);
   const checkingRef = useRef(false);
   const redirectingRef = useRef(false);
+  const handledNotificationIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     segmentsRef.current = [...segments];
@@ -167,38 +167,57 @@ export default function RootLayout() {
     void hideNativeSplash();
   }, [startupComplete]);
 
-  // Handle teacher timetable notification taps and action buttons.
+  // Handle teacher timetable and chat notification taps.
   useEffect(() => {
     let active = true;
-    let handled = false;
 
     const handleNotificationResponse = (
       response: Notifications.NotificationResponse,
     ) => {
-      if (!active || handled) {
+      if (!active) {
         return;
       }
 
-      const data = response.notification.request.content.data;
-
-      if (data?.type !== "teacher_daily_timetable") {
+      const dedupeKey = `${response.notification.request.identifier}:${response.actionIdentifier}`;
+      if (handledNotificationIdsRef.current.has(dedupeKey)) {
         return;
       }
+
+      const data = (response.notification.request.content.data ?? {}) as {
+        type?: string;
+        roomId?: string;
+        roomTitle?: string;
+      };
 
       const isDefaultAction =
-        response.actionIdentifier ===
-        Notifications.DEFAULT_ACTION_IDENTIFIER;
-
+        response.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER;
       const isTimetableAction =
         response.actionIdentifier === "CHECK_TIMETABLE";
 
-      if (!isDefaultAction && !isTimetableAction) {
+      if (data.type === "teacher_daily_timetable") {
+        if (!isDefaultAction && !isTimetableAction) {
+          return;
+        }
+        handledNotificationIdsRef.current.add(dedupeKey);
+        router.push("/teacher/timetable" as never);
         return;
       }
 
-      handled = true;
-
-      router.push("/teacher/timetable" as never);
+      if (data.type === "chat_message") {
+        if (!isDefaultAction) {
+          return;
+        }
+        handledNotificationIdsRef.current.add(dedupeKey);
+        router.push({
+          pathname: "/chat",
+          params: data.roomId
+            ? {
+                roomId: String(data.roomId),
+                roomTitle: String(data.roomTitle || "Chat"),
+              }
+            : undefined,
+        } as never);
+      }
     };
 
     const subscription =
@@ -258,6 +277,7 @@ export default function RootLayout() {
       <Stack.Screen name="institute-profile" />
       <Stack.Screen name="classes" />
       <Stack.Screen name="batches" />
+      <Stack.Screen name="chat" />
       <Stack.Screen name="teacher/teacher-login" />
       <Stack.Screen name="teacher/teacher-dashboard" />
       <Stack.Screen name="teacher/timetable" />

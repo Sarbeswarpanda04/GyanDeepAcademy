@@ -1,30 +1,38 @@
 import React, { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
+  Image,
+  Modal,
+  Pressable,
   RefreshControl,
   ScrollView,
   StatusBar,
   StyleSheet,
   Text,
   View,
-  Pressable,
 } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { router, useFocusEffect } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { supabase } from "../../lib/supabase";
 
 const NAVY = "#241344";
 const PURPLE = "#611CD0";
 const PURPLE_DARK = "#44109D";
-const PURPLE_BRIGHT = "#4C02F7";
-const BG = "#F3F3FF";
-const WHITE = "#FFFFFF";
-const MUTED = "#718096";
-const GREEN = "#15966A";
-const RED = "#D9535D";
-const BORDER = "#E8E3F5";
+const PINK = "#E94D88";
+const PINK_DARK = "#C82D69";
+const PINK_SOFT = "#FCE8F1";
 const LAVENDER = "#EDE7FF";
+const BG = "#F6F3FF";
+const WHITE = "#FFFFFF";
+const MUTED = "#6B7280";
+const GREEN = "#15966A";
+const GREEN_SOFT = "#E2F8EE";
+const RED = "#D9535D";
+const BORDER = "#E8E0F7";
+const HEADER_GRADIENT = ["#D93877", "#8B1EC4", PURPLE_DARK] as const;
 
 type StaffPayout = {
   id: string;
@@ -34,7 +42,6 @@ type StaffPayout = {
   paid_date: string;
   period_start: string | null;
   period_end: string | null;
-  // These columns are optional because the payout table may not contain them.
   note?: string | null;
   payment_method?: string | null;
   proof_image_path?: string | null;
@@ -77,7 +84,7 @@ const monthLabel = (date: Date) =>
   date.toLocaleDateString("en-IN", { month: "long", year: "numeric" });
 
 const prettyDate = (value: string) => {
-  if (!value) return "Date not available";
+  if (!value) return "—";
   const date = new Date(`${value.slice(0, 10)}T12:00:00`);
   return Number.isNaN(date.getTime())
     ? value
@@ -87,6 +94,40 @@ const prettyDate = (value: string) => {
         year: "numeric",
       });
 };
+
+async function resolveProofUrl(proofPath: string): Promise<string | null> {
+  const raw = proofPath.trim();
+  if (!raw) return null;
+
+  if (/^https?:\/\//i.test(raw)) {
+    const signMatch = raw.match(
+      /\/storage\/v1\/object\/sign\/([^/]+)\/(.+?)(?:\?|$)/,
+    );
+    if (!signMatch) return raw;
+    const [, bucket, encodedPath] = signMatch;
+    const objectPath = decodeURIComponent(encodedPath);
+    const { data, error } = await supabase.storage
+      .from(bucket)
+      .createSignedUrl(objectPath, 3600);
+    return !error && data?.signedUrl ? data.signedUrl : raw;
+  }
+
+  const buckets = ["salary-proofs", "payout-proofs", "staff-proofs", "receipts"];
+  for (const bucket of buckets) {
+    const clean = raw
+      .replace(/^\/+/, "")
+      .replace(new RegExp(`^${bucket}/`), "");
+    const { data, error } = await supabase.storage
+      .from(bucket)
+      .createSignedUrl(clean, 3600);
+    if (!error && data?.signedUrl) {
+      return data.signedUrl;
+    }
+  }
+
+  return supabase.storage.from("salary-proofs").getPublicUrl(raw).data
+    .publicUrl;
+}
 
 function Metric({
   label,
@@ -106,7 +147,7 @@ function Metric({
   return (
     <View style={styles.metric}>
       <View style={[styles.metricIcon, { backgroundColor: tint }]}>
-        <Feather name={icon} size={18} color={color} />
+        <Feather name={icon} size={16} color={color} />
       </View>
       <Text style={styles.metricLabel}>{label}</Text>
       <Text style={styles.metricValue} numberOfLines={1} adjustsFontSizeToFit>
@@ -117,6 +158,7 @@ function Metric({
 }
 
 export default function MySalaryScreen() {
+  const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
@@ -127,7 +169,11 @@ export default function MySalaryScreen() {
   const [selectedMonth, setSelectedMonth] = useState(
     () => new Date(new Date().getFullYear(), new Date().getMonth(), 1),
   );
-
+  const [proofModal, setProofModal] = useState<{
+    payout: StaffPayout;
+    url: string;
+  } | null>(null);
+  const [loadingProofId, setLoadingProofId] = useState<string | null>(null);
 
   const loadSalary = useCallback(async () => {
     setErrorMessage("");
@@ -145,12 +191,11 @@ export default function MySalaryScreen() {
         setPayouts([]);
         setAttendance([]);
         setTeacherName("My Salary");
-        setErrorMessage("Your session has expired. Please sign in again.");
+        setErrorMessage("Session expired. Sign in again.");
         router.replace("/teacher/teacher-login" as never);
         return;
       }
 
-      // Find the authenticated teacher's active membership.
       const { data: memberships, error: membershipError } = await supabase
         .from("institute_team_members")
         .select("*")
@@ -160,24 +205,20 @@ export default function MySalaryScreen() {
       if (membershipError) throw membershipError;
 
       const membership = (memberships ?? []).find(
-        (item) => String(item.role ?? "").trim().toLowerCase() === "teacher"
+        (item) => String(item.role ?? "").trim().toLowerCase() === "teacher",
       );
 
       if (!membership?.institute_id) {
-        throw new Error(
-          "No active teacher membership was found for this account."
-        );
+        throw new Error("No active teacher profile found.");
       }
 
       const member = membership as Record<string, unknown>;
       const instituteId = String(membership.institute_id);
 
-      // Load staff profiles for this institute. Normalize phone numbers
-      // locally so values like +91 9876543210 match 9876543210.
       const { data: staffRows, error: staffRowsError } = await supabase
         .from("institute_staff")
         .select(
-          "id,institute_id,full_name,phone,salary_type,salary_amount,weekly_holidays"
+          "id,institute_id,full_name,phone,salary_type,salary_amount,weekly_holidays",
         )
         .eq("institute_id", instituteId);
 
@@ -189,69 +230,50 @@ export default function MySalaryScreen() {
         member.staff_id ??
           member.institute_staff_id ??
           member.teacher_id ??
-          ""
+          "",
       ).trim();
 
       let staffProfile = linkedStaffId
         ? staffList.find((item) => String(item.id) === linkedStaffId)
         : undefined;
 
-      // Fall back to normalized phone matching if the stored ID is absent
-      // or does not resolve to a staff profile in this institute.
       if (!staffProfile) {
         const normalizePhone = (value: unknown) =>
-          String(value ?? "").replace(/\D/g, "").slice(-10);
+          String(value ?? "")
+            .replace(/\D/g, "")
+            .slice(-10);
 
         const memberPhone = normalizePhone(member.phone || user.phone);
 
         if (memberPhone) {
           staffProfile = staffList.find(
-            (item) => normalizePhone(item.phone) === memberPhone
+            (item) => normalizePhone(item.phone) === memberPhone,
           );
         }
       }
 
       if (!staffProfile) {
-        throw new Error(
-          "Your login could not be matched to a staff profile. Check the teacher's staff ID or registered phone number in the institute team settings."
-        );
+        throw new Error("Login not linked to a staff profile.");
       }
 
       setStaff(staffProfile as StaffProfile);
       setTeacherName(String(staffProfile.full_name || "My Salary"));
 
-      console.log("[MySalary] salary configuration", {
-        staffId: staffProfile.id,
-        salaryType: staffProfile.salary_type ?? null,
-        salaryAmount: staffProfile.salary_amount ?? null,
-        weeklyHolidays: staffProfile.weekly_holidays ?? [],
-      });
-
       const staffId = String(staffProfile.id);
 
-      // Fetch payouts for this authenticated teacher only.
-      // Select only columns confirmed by the supplied staff_payouts record.
-      // Selecting optional columns that do not exist in Supabase causes the
-      // entire query to fail, which previously made all payout totals appear 0.
       const { data: payoutRows, error: payoutError } = await supabase
         .from("staff_payouts")
-        .select("id,institute_id,staff_id,amount,paid_date,period_start,period_end")
+        .select(
+          "id,institute_id,staff_id,amount,paid_date,period_start,period_end,proof_image_path,payment_method,note",
+        )
         .eq("institute_id", instituteId)
         .eq("staff_id", staffId)
         .order("paid_date", { ascending: false });
-
-      console.log("[MySalary] teacher payout lookup", {
-        instituteId,
-        staffId,
-        payoutCount: payoutRows?.length ?? 0,
-        payoutError: payoutError?.message ?? null,
-      });
 
       if (payoutError) throw payoutError;
 
       setPayouts((payoutRows ?? []) as StaffPayout[]);
 
-      // Fetch attendance for the current month.
       const now = new Date();
       const start = dateOnly(new Date(now.getFullYear(), now.getMonth(), 1));
       const end = dateOnly(new Date(now.getFullYear(), now.getMonth() + 1, 0));
@@ -259,77 +281,30 @@ export default function MySalaryScreen() {
       const { data: attendanceRows, error: attendanceError } = await supabase
         .from("staff_attendance")
         .select(
-          "id,staff_id,institute_id,attendance_date,status,sessions,wage_amount"
+          "id,staff_id,institute_id,attendance_date,status,sessions,wage_amount",
         )
         .eq("institute_id", instituteId)
         .eq("staff_id", staffId)
         .gte("attendance_date", start)
         .lte("attendance_date", end);
 
-      // A successful query returning zero rows can mean RLS is hiding rows.
-      // The SQL policy in mysalary_attendance_rls.sql must allow this teacher
-      // to SELECT their own institute/staff attendance records. Client filters
-      // alone cannot bypass Supabase Row Level Security.
-
       if (attendanceError) {
-        // Attendance is used for the estimate, but an attendance-query failure
-        // must not erase payout totals that were already loaded successfully.
-        console.error("[MySalary] attendance lookup failed", attendanceError);
         setAttendance([]);
-        setErrorMessage(
-          `Salary payments loaded, but attendance could not be loaded: ${attendanceError.message}`
-        );
+        setErrorMessage(attendanceError.message);
       } else {
-        console.log("[MySalary] attendance lookup", {
-          staffId,
-          start,
-          end,
-          attendanceCount: attendanceRows?.length ?? 0,
-          instituteId,
-          statuses: (attendanceRows ?? []).map((row) => ({
-            id: row.id,
-            instituteId: row.institute_id,
-            staffId: row.staff_id,
-            date: row.attendance_date,
-            status: row.status,
-            sessions: row.sessions ?? [],
-            wageAmount: row.wage_amount ?? null,
-          })),
-        });
-
         setAttendance((attendanceRows ?? []) as StaffAttendance[]);
       }
     } catch (error: unknown) {
-      // Avoid showing stale salary information if this teacher's request fails.
       setPayouts([]);
       setAttendance([]);
-      const details = error as {
-        message?: string;
-        details?: string;
-        hint?: string;
-        code?: string;
-      } | null;
-
-      const message =
-        error instanceof Error
-          ? error.message
-          : [
-              details?.message,
-              details?.details,
-              details?.hint,
-              details?.code,
-            ]
-              .filter(Boolean)
-              .join("\n") || "Could not load your salary records.";
-
-      console.error("My salary load failed:", error);
-      setErrorMessage(message);
+      setErrorMessage(
+        error instanceof Error ? error.message : "Failed to load salary.",
+      );
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
   }, []);
-
 
   useFocusEffect(
     useCallback(() => {
@@ -354,11 +329,29 @@ export default function MySalaryScreen() {
     });
   };
 
+  const handleOpenReceipt = async (payout: StaffPayout) => {
+    const rawPath = payout.proof_image_path?.trim();
+    if (!rawPath) return;
+
+    setLoadingProofId(payout.id);
+    try {
+      const resolved = await resolveProofUrl(rawPath);
+      if (!resolved) {
+        Alert.alert("Receipt unavailable", "Could not open receipt proof.");
+        return;
+      }
+      setProofModal({ payout, url: resolved });
+    } catch {
+      Alert.alert("Receipt unavailable", "Could not open receipt proof.");
+    } finally {
+      setLoadingProofId(null);
+    }
+  };
+
   const currentMonthKey = monthKey(selectedMonth);
   const monthPayouts = useMemo(
     () =>
       payouts.filter((row) => {
-        // Salary belongs to the pay period, not necessarily the date it was paid.
         const period = row.period_start?.slice(0, 7);
         return period
           ? period === currentMonthKey
@@ -373,6 +366,7 @@ export default function MySalaryScreen() {
   );
   const allPaid = payouts.reduce((sum, row) => sum + numeric(row.amount), 0);
   const currentMonth = monthKey(new Date());
+
   const thisMonthAttendance = useMemo(() => {
     const unique = new Map<string, StaffAttendance>();
     attendance
@@ -381,8 +375,7 @@ export default function MySalaryScreen() {
     return [...unique.values()];
   }, [attendance, currentMonth]);
 
- 
-const salaryEstimate = useMemo(() => {
+  const salaryEstimate = useMemo(() => {
     if (!staff) {
       return { amount: 0, paidDays: 0, absentDays: 0, sessions: 0 };
     }
@@ -391,7 +384,7 @@ const salaryEstimate = useMemo(() => {
     const salaryType = String(staff.salary_type ?? "")
       .trim()
       .toLowerCase()
-      .replace(/[\\s-]+/g, "_");
+      .replace(/[\s-]+/g, "_");
     const salaryAmount = Math.max(0, numeric(staff.salary_amount));
     const daysInMonth = new Date(
       new Date().getFullYear(),
@@ -404,8 +397,6 @@ const salaryEstimate = useMemo(() => {
     let sessions = 0;
     let earnedAmount = 0;
 
-    // Match the owner-side Teacher Details > Payable calculation:
-    // only a PRESENT attendance record with at least one saved session earns pay.
     for (const row of rows) {
       const status = String(row.status ?? "").trim().toLowerCase();
       const selectedSessions = Array.isArray(row.sessions) ? row.sessions : [];
@@ -421,13 +412,20 @@ const salaryEstimate = useMemo(() => {
       paidDays += 1;
       sessions += selectedSessions.length;
 
-      if (["batch", "per_batch", "per_session", "session", "per_class", "class"].includes(salaryType)) {
+      if (
+        [
+          "batch",
+          "per_batch",
+          "per_session",
+          "session",
+          "per_class",
+          "class",
+        ].includes(salaryType)
+      ) {
         earnedAmount += selectedSessions.length * salaryAmount;
       } else if (["daily", "per_day", "daily_salary"].includes(salaryType)) {
         earnedAmount += salaryAmount;
       } else {
-        // This mirrors the owner screen's monthly calculation:
-        // monthly salary is prorated by calendar days for each paid attendance day.
         earnedAmount += salaryAmount / Math.max(1, daysInMonth);
       }
     }
@@ -444,24 +442,84 @@ const salaryEstimate = useMemo(() => {
     .filter(
       (row) =>
         (row.period_start?.slice(0, 7) || row.paid_date?.slice(0, 7)) ===
-        currentMonth
+        currentMonth,
     )
     .reduce((sum, row) => sum + numeric(row.amount), 0);
 
-  // "You may receive" is the outstanding payable amount, matching the owner
-  // screen: attendance-earned salary minus payouts already recorded this month.
   const remainingEstimate = Math.max(0, salaryEstimate.amount - paidThisMonth);
-  const payableThisMonth = remainingEstimate;
-  const isCurrentMonth = currentMonthKey === monthKey(new Date());
   const futureMonth =
     selectedMonth.getTime() >
     new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime();
 
+  const renderPayoutRow = (row: StaffPayout, index: number, total: number) => {
+    const hasProof = Boolean(row.proof_image_path?.trim());
+    const isOpeningProof = loadingProofId === row.id;
+
+    return (
+      <View key={row.id}>
+        <View style={styles.payoutRow}>
+          <View style={styles.payoutIcon}>
+            <Feather name="credit-card" size={16} color={GREEN} />
+          </View>
+
+          <View style={styles.payoutCopy}>
+            <Text style={styles.payoutTitle} numberOfLines={1}>
+              {row.note?.trim() || "Salary payout"}
+            </Text>
+            <View style={styles.metaRow}>
+              <Feather name="calendar" size={11} color={MUTED} />
+              <Text style={styles.payoutDate}>{prettyDate(row.paid_date)}</Text>
+              {row.payment_method ? (
+                <>
+                  <Text style={styles.dotSep}>·</Text>
+                  <Feather name="hash" size={11} color={PURPLE} />
+                  <Text style={styles.methodText}>
+                    {row.payment_method.replaceAll("_", " ").toUpperCase()}
+                  </Text>
+                </>
+              ) : null}
+            </View>
+          </View>
+
+          <View style={styles.rightCol}>
+            <View style={styles.payoutAmountPill}>
+              <Text style={styles.payoutAmount}>
+                {money(numeric(row.amount))}
+              </Text>
+            </View>
+
+            {hasProof ? (
+              <Pressable
+                style={styles.receiptButton}
+                onPress={() => void handleOpenReceipt(row)}
+                disabled={isOpeningProof}
+                accessibilityRole="button"
+                accessibilityLabel="View payment receipt"
+              >
+                {isOpeningProof ? (
+                  <ActivityIndicator size="small" color={PINK_DARK} />
+                ) : (
+                  <Feather name="file-text" size={12} color={PINK_DARK} />
+                )}
+                <Text style={styles.receiptButtonText}>Receipt</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+        {index < total - 1 && <View style={styles.divider} />}
+      </View>
+    );
+  };
+
   return (
     <View style={styles.screen}>
-      <StatusBar barStyle="light-content" backgroundColor={NAVY} />
+      <StatusBar barStyle="light-content" backgroundColor={PINK_DARK} />
+
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: Math.max(insets.bottom, 16) + 28 },
+        ]}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
@@ -470,15 +528,18 @@ const salaryEstimate = useMemo(() => {
               setRefreshing(true);
               void loadSalary();
             }}
-            tintColor={GREEN}
+            tintColor={PINK}
           />
         }
       >
         <LinearGradient
-          colors={[PURPLE, PURPLE_DARK, PURPLE_BRIGHT]}
+          colors={HEADER_GRADIENT}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
-          style={styles.hero}
+          style={[
+            styles.hero,
+            { paddingTop: Math.max(insets.top, 12) + 10 },
+          ]}
         >
           <View style={styles.headerRow}>
             <Pressable
@@ -487,23 +548,35 @@ const salaryEstimate = useMemo(() => {
               accessibilityRole="button"
               accessibilityLabel="Go back"
             >
-              <Feather name="chevron-left" size={25} color={WHITE} />
+              <Feather name="arrow-left" size={20} color={WHITE} />
             </Pressable>
+
             <View style={styles.headerCopy}>
               <Text style={styles.eyebrow}>TEACHER PORTAL</Text>
               <Text style={styles.title}>My Salary</Text>
-              <Text style={styles.subtitle}>{teacherName}</Text>
+              <Text style={styles.subtitle} numberOfLines={1}>
+                {teacherName}
+              </Text>
             </View>
+
             <View style={styles.headerIcon}>
-              <Feather name="briefcase" size={22} color={WHITE} />
+              <Feather name="dollar-sign" size={20} color={WHITE} />
             </View>
           </View>
+
           <View style={styles.totalCard}>
-            <Text style={styles.totalLabel}>TOTAL SALARY PAID · ALL TIME</Text>
+            <View style={styles.totalTopRow}>
+              <Text style={styles.totalLabel}>ALL TIME PAID</Text>
+              <View style={styles.verifiedBadge}>
+                <Feather name="check-circle" size={11} color={PINK_DARK} />
+                <Text style={styles.verifiedBadgeText}>{payouts.length}</Text>
+              </View>
+            </View>
+
             {loading ? (
               <ActivityIndicator
                 color={WHITE}
-                style={{ marginTop: 14, alignSelf: "flex-start" }}
+                style={{ marginTop: 12, alignSelf: "flex-start" }}
               />
             ) : (
               <Text
@@ -514,86 +587,97 @@ const salaryEstimate = useMemo(() => {
                 {money(allPaid)}
               </Text>
             )}
-            <View style={styles.totalFooter}>
-              <Feather name="shield" size={19} color="#E9DDFF" />
-              <Text style={styles.totalFooterText}>
-                Your own recorded salary payments
-              </Text>
-            </View>
           </View>
         </LinearGradient>
 
         <View style={styles.body}>
+          {/* Monthly Estimate Card */}
           <View style={styles.estimateCard}>
             <View style={styles.estimateTopRow}>
               <View style={styles.estimateIcon}>
-                <Feather name="trending-up" size={20} color={GREEN} />
+                <Feather name="trending-up" size={18} color={PINK_DARK} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.estimateTitle}>You may receive this month</Text>
-                <Text style={styles.estimateSubtitle}>{monthLabel(new Date(new Date().getFullYear(), new Date().getMonth(), 1))} · Attendance-based estimate</Text>
+                <Text style={styles.estimateTitle}>Monthly Estimate</Text>
+                <Text style={styles.estimateSubtitle}>
+                  {monthLabel(
+                    new Date(new Date().getFullYear(), new Date().getMonth(), 1),
+                  )}
+                </Text>
               </View>
-              <Feather name="info" size={17} color={MUTED} />
+              <View style={styles.estimatePill}>
+                <Feather name="clock" size={11} color={PURPLE} />
+                <Text style={styles.estimatePillText}>EST.</Text>
+              </View>
             </View>
+
             {loading ? (
-              <ActivityIndicator color={GREEN} style={{ marginTop: 14, alignSelf: "flex-start" }} />
+              <ActivityIndicator
+                color={PINK}
+                style={{ marginTop: 12, alignSelf: "flex-start" }}
+              />
             ) : (
               <>
-                <Text style={styles.estimateAmount}>{money(payableThisMonth)}</Text>
+                <Text
+                  style={styles.estimateAmount}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                >
+                  {money(remainingEstimate)}
+                </Text>
+
                 <View style={styles.estimateStats}>
                   <View style={styles.estimateStat}>
-                    <Text style={styles.estimateStatLabel}>Paid days</Text>
-                    <Text style={styles.estimateStatValue}>{salaryEstimate.paidDays}</Text>
+                    <Feather name="check" size={12} color={GREEN} />
+                    <Text style={styles.estimateStatLabel}>Present</Text>
+                    <Text style={styles.estimateStatValue}>
+                      {salaryEstimate.paidDays}
+                    </Text>
                   </View>
+
                   <View style={styles.estimateStat}>
-                    <Text style={styles.estimateStatLabel}>Absent days</Text>
-                    <Text style={styles.estimateStatValue}>{salaryEstimate.absentDays}</Text>
+                    <Feather name="x" size={12} color={RED} />
+                    <Text style={styles.estimateStatLabel}>Absent</Text>
+                    <Text style={styles.estimateStatValue}>
+                      {salaryEstimate.absentDays}
+                    </Text>
                   </View>
+
                   <View style={styles.estimateStat}>
-                    <Text style={styles.estimateStatLabel}>Already paid</Text>
-                    <Text style={styles.estimateStatValue}>{money(paidThisMonth)}</Text>
+                    <Feather name="check-circle" size={12} color={PURPLE} />
+                    <Text style={styles.estimateStatLabel}>Paid</Text>
+                    <Text
+                      style={styles.estimateStatValue}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                    >
+                      {money(paidThisMonth)}
+                    </Text>
                   </View>
-                </View>
-                <View style={styles.remainingRow}>
-                  <Text style={styles.remainingLabel}>Estimated remaining</Text>
-                  <Text style={styles.remainingValue}>{money(remainingEstimate)}</Text>
                 </View>
               </>
             )}
-            <Text style={styles.estimateNote}>Calculated like the institute's payable amount: eligible present sessions are priced using your saved salary type and rate, then recorded payments for this month are deducted.</Text>
           </View>
 
           {!!errorMessage && (
             <View style={styles.errorCard}>
-              <Feather name="alert-circle" size={20} color={RED} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.errorTitle}>Unable to load salary</Text>
-                <Text style={styles.errorText}>{errorMessage}</Text>
-                <Pressable
-                  onPress={() => {
-                    setLoading(true);
-                    void loadSalary();
-                  }}
-                  style={styles.retryButton}
-                >
-                  <Text style={styles.retryText}>Try again</Text>
-                </Pressable>
-              </View>
+              <Feather name="alert-circle" size={18} color={RED} />
+              <Text style={styles.errorText}>{errorMessage}</Text>
+              <Pressable
+                onPress={() => {
+                  setLoading(true);
+                  void loadSalary();
+                }}
+                style={styles.retryButton}
+              >
+                <Feather name="refresh-cw" size={12} color={WHITE} />
+                <Text style={styles.retryText}>Retry</Text>
+              </Pressable>
             </View>
           )}
 
+          {/* Month Selector & Metrics */}
           <View style={styles.monthCard}>
-            <View style={styles.monthHeading}>
-              <View>
-                <Text style={styles.sectionTitle}>Salary by month</Text>
-                <Text style={styles.sectionSubtitle}>
-                  Browse current and previous salary periods
-                </Text>
-              </View>
-              <View style={styles.monthIcon}>
-                <Feather name="calendar" size={19} color={PURPLE} />
-              </View>
-            </View>
             <View style={styles.monthNav}>
               <Pressable
                 onPress={() => changeMonth(-1)}
@@ -601,16 +685,14 @@ const salaryEstimate = useMemo(() => {
                 accessibilityRole="button"
                 accessibilityLabel="Previous month"
               >
-                <Feather name="chevron-left" size={23} color={NAVY} />
+                <Feather name="chevron-left" size={20} color={NAVY} />
               </Pressable>
+
               <View style={styles.monthNameWrap}>
-                <Text style={styles.monthName}>
-                  {monthLabel(selectedMonth)}
-                </Text>
-                <Text style={styles.monthHint}>
-                  {isCurrentMonth ? "Current month" : "Historical salary"}
-                </Text>
+                <Feather name="calendar" size={13} color={PINK_DARK} />
+                <Text style={styles.monthName}>{monthLabel(selectedMonth)}</Text>
               </View>
+
               <Pressable
                 onPress={() => changeMonth(1)}
                 disabled={futureMonth}
@@ -620,399 +702,530 @@ const salaryEstimate = useMemo(() => {
               >
                 <Feather
                   name="chevron-right"
-                  size={23}
-                  color={futureMonth ? "#B8C1CB" : NAVY}
+                  size={20}
+                  color={futureMonth ? "#C4B5FD" : NAVY}
                 />
               </Pressable>
             </View>
+
             <View style={styles.metrics}>
               <Metric
-                label="Paid this month"
+                label="Month Paid"
                 value={monthPaid}
                 icon="check-circle"
                 color={GREEN}
-                tint="#E2F8EE"
+                tint={GREEN_SOFT}
               />
               <Metric
-                label="Payments recorded"
+                label="Payouts"
                 value={monthPayouts.length}
                 formattedValue={String(monthPayouts.length)}
-                icon="file-text"
+                icon="layers"
                 color={PURPLE}
-                tint="#F0E9FF"
+                tint={LAVENDER}
               />
+            </View>
+
+            <View style={styles.listCard}>
+              {loading ? (
+                <View style={styles.emptyState}>
+                  <ActivityIndicator color={PINK} />
+                </View>
+              ) : monthPayouts.length === 0 ? (
+                <View style={styles.emptyState}>
+                  <Feather name="inbox" size={22} color={PINK_DARK} />
+                  <Text style={styles.emptyText}>No payouts</Text>
+                </View>
+              ) : (
+                monthPayouts.map((row, idx) =>
+                  renderPayoutRow(row, idx, monthPayouts.length),
+                )
+              )}
             </View>
           </View>
 
-          <View style={styles.listHeading}>
-            <View>
-              <Text style={styles.sectionTitle}>
-                {monthLabel(selectedMonth)} details
-              </Text>
-              <Text style={styles.sectionSubtitle}>
-                Payments recorded for this salary period
-              </Text>
+          {/* All Time Payouts at Bottom */}
+          <View style={styles.allTimeHeading}>
+            <View style={styles.allTimeTitleRow}>
+              <Feather name="clock" size={16} color={PINK_DARK} />
+              <Text style={styles.sectionTitle}>All Time</Text>
             </View>
             <View style={styles.countPill}>
-              <Text style={styles.countText}>{monthPayouts.length}</Text>
+              <Text style={styles.countText}>{payouts.length}</Text>
             </View>
           </View>
 
           <View style={styles.listCard}>
             {loading ? (
               <View style={styles.emptyState}>
-                <ActivityIndicator color={GREEN} />
-                <Text style={styles.emptyText}>
-                  Loading your salary records…
-                </Text>
+                <ActivityIndicator color={PINK} />
               </View>
-            ) : monthPayouts.length === 0 ? (
+            ) : payouts.length === 0 ? (
               <View style={styles.emptyState}>
-                <View style={styles.emptyIcon}>
-                  <Feather name="inbox" size={24} color={MUTED} />
-                </View>
-                <Text style={styles.emptyTitle}>No salary payment found</Text>
-                <Text style={styles.emptyText}>
-                  There are no recorded salary payouts for{" "}
-                  {monthLabel(selectedMonth)}.
-                </Text>
+                <Feather name="inbox" size={22} color={PINK_DARK} />
+                <Text style={styles.emptyText}>No payouts</Text>
               </View>
             ) : (
-              monthPayouts.map((row, index) => (
-                <View key={row.id}>
-                  <View style={styles.payoutRow}>
-                    <View style={styles.payoutIcon}>
-                      <Feather name="credit-card" size={18} color={GREEN} />
-                    </View>
-                    <View style={styles.payoutCopy}>
-                      <Text style={styles.payoutTitle}>
-                        {row.note?.trim() || "Salary payment"}
-                      </Text>
-                      <Text style={styles.payoutDate}>
-                        Paid {prettyDate(row.paid_date)}
-                      </Text>
-                      {!!row.period_start && (
-                        <Text style={styles.periodText}>
-                          Period: {prettyDate(row.period_start)}
-                          {row.period_end
-                            ? ` – ${prettyDate(row.period_end)}`
-                            : ""}
-                        </Text>
-                      )}
-                      {!!row.payment_method && (
-                        <Text style={styles.methodText}>
-                          Method:{" "}
-                          {row.payment_method
-                            .replaceAll("_", " ")
-                            .toUpperCase()}
-                        </Text>
-                      )}
-                    </View>
-                    <Text style={styles.payoutAmount}>
-                      {money(numeric(row.amount))}
-                    </Text>
-                  </View>
-                  {index < monthPayouts.length - 1 && (
-                    <View style={styles.divider} />
-                  )}
-                </View>
-              ))
+              payouts.map((row, idx) =>
+                renderPayoutRow(row, idx, payouts.length),
+              )
             )}
           </View>
-
-          <Pressable
-            style={styles.allHistoryButton}
-            onPress={() =>
-              setSelectedMonth(
-                new Date(new Date().getFullYear(), new Date().getMonth(), 1),
-              )
-            }
-          >
-            <Feather name="rotate-ccw" size={16} color={NAVY} />
-            <Text style={styles.allHistoryText}>Jump to current month</Text>
-          </Pressable>
-          <Text style={styles.note}>
-            Salary information is loaded from recorded staff payouts for your
-            linked staff profile only. Unrecorded or pending salary is not
-            included in paid totals.
-          </Text>
         </View>
       </ScrollView>
+
+      {/* Receipt Proof Modal */}
+      <Modal
+        visible={Boolean(proofModal)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setProofModal(null)}
+      >
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => setProofModal(null)}
+        >
+          <Pressable style={styles.modalCard} onPress={() => {}}>
+            <View style={styles.modalHeader}>
+              <View style={styles.modalTitleRow}>
+                <Feather name="file-text" size={18} color={PINK_DARK} />
+                <Text style={styles.modalTitle}>Receipt</Text>
+              </View>
+              <Pressable
+                onPress={() => setProofModal(null)}
+                style={styles.modalClose}
+                accessibilityLabel="Close receipt"
+              >
+                <Feather name="x" size={18} color={NAVY} />
+              </Pressable>
+            </View>
+
+            {proofModal ? (
+              <>
+                <View style={styles.proofMetaBar}>
+                  <Text style={styles.proofAmount}>
+                    {money(numeric(proofModal.payout.amount))}
+                  </Text>
+                  <Text style={styles.proofDate}>
+                    {prettyDate(proofModal.payout.paid_date)}
+                  </Text>
+                </View>
+
+                <View style={styles.proofImageBox}>
+                  <Image
+                    source={{ uri: proofModal.url }}
+                    style={styles.proofImage}
+                    resizeMode="contain"
+                  />
+                </View>
+              </>
+            ) : null}
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: BG },
-  content: { paddingBottom: 34 },
+  content: {},
   hero: {
-    backgroundColor: PURPLE,
-    paddingTop: 35,
     paddingHorizontal: 18,
-    paddingBottom: 26,
+    paddingBottom: 22,
     borderBottomLeftRadius: 28,
     borderBottomRightRadius: 28,
   },
   headerRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   backButton: {
-    width: 38,
-    height: 42,
+    width: 40,
+    height: 40,
     borderRadius: 13,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.12)",
+    backgroundColor: "rgba(255,255,255,0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.26)",
   },
   headerCopy: { flex: 1 },
   eyebrow: {
-    color: "#E9DDFF",
-    fontSize: 10,
-    fontWeight: "800",
+    color: "#FFE0EC",
+    fontSize: 9,
+    fontWeight: "900",
     letterSpacing: 1.5,
   },
-  title: { color: WHITE, fontSize: 27, fontWeight: "900", marginTop: 2 },
-  subtitle: { color: "#F0EAFE", fontSize: 12, marginTop: 3 },
+  title: { color: WHITE, fontSize: 24, fontWeight: "900", marginTop: 1 },
+  subtitle: { color: "#F7E6FF", fontSize: 12, fontWeight: "600", marginTop: 1 },
   headerIcon: {
-    width: 43,
-    height: 43,
-    borderRadius: 14,
+    width: 40,
+    height: 40,
+    borderRadius: 13,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.13)",
+    backgroundColor: "rgba(255,255,255,0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.26)",
   },
   totalCard: {
-    marginTop: 22,
-    padding: 19,
+    marginTop: 16,
+    padding: 16,
     borderRadius: 22,
-    backgroundColor: "rgba(255,255,255,0.13)",
+    backgroundColor: "rgba(255,255,255,0.15)",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.22)",
+    borderColor: "rgba(255,255,255,0.26)",
   },
-  totalLabel: {
-    color: "#F0EAFE",
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 1,
-  },
-  totalAmount: { color: WHITE, fontSize: 35, fontWeight: "900", marginTop: 12 },
-  totalFooter: {
+  totalTopRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
-    marginTop: 14,
+    justifyContent: "space-between",
+    gap: 8,
   },
-  totalFooterText: { color: "#B9F6D8", fontSize: 11, fontWeight: "600" },
-  body: { paddingHorizontal: 16, paddingTop: 20 },
+  totalLabel: {
+    color: "#F7E6FF",
+    fontSize: 9.5,
+    fontWeight: "800",
+    letterSpacing: 1.1,
+  },
+  verifiedBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: PINK_SOFT,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  verifiedBadgeText: {
+    color: PINK_DARK,
+    fontSize: 10,
+    fontWeight: "900",
+  },
+  totalAmount: {
+    color: WHITE,
+    fontSize: 32,
+    fontWeight: "900",
+    marginTop: 8,
+  },
+
+  body: { paddingHorizontal: 16, paddingTop: 16 },
+
+  estimateCard: {
+    backgroundColor: WHITE,
+    borderRadius: 22,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: BORDER,
+    marginBottom: 14,
+  },
+  estimateTopRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  estimateIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: PINK_SOFT,
+  },
+  estimateTitle: { color: NAVY, fontSize: 15, fontWeight: "900" },
+  estimateSubtitle: { color: MUTED, fontSize: 11, fontWeight: "600", marginTop: 1 },
+  estimatePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: LAVENDER,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  estimatePillText: {
+    color: PURPLE,
+    fontSize: 9.5,
+    fontWeight: "900",
+  },
+  estimateAmount: {
+    color: PINK_DARK,
+    fontSize: 28,
+    fontWeight: "900",
+    marginTop: 12,
+  },
+  estimateStats: { flexDirection: "row", gap: 8, marginTop: 12 },
+  estimateStat: {
+    flex: 1,
+    minWidth: 0,
+    padding: 10,
+    borderRadius: 13,
+    backgroundColor: BG,
+    borderWidth: 1,
+    borderColor: BORDER,
+    gap: 3,
+  },
+  estimateStatLabel: { color: MUTED, fontSize: 10, fontWeight: "700" },
+  estimateStatValue: {
+    color: NAVY,
+    fontSize: 13.5,
+    fontWeight: "900",
+  },
+
   errorCard: {
     flexDirection: "row",
-    gap: 10,
-    padding: 14,
+    alignItems: "center",
+    gap: 8,
+    padding: 12,
     borderRadius: 16,
     backgroundColor: "#FFF0EF",
     borderWidth: 1,
     borderColor: "#FFD6D2",
-    marginBottom: 16,
+    marginBottom: 14,
   },
-  estimateCard: {
-    backgroundColor: WHITE,
-    borderRadius: 20,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: "#DCD0FF",
-    marginBottom: 16,
-  },
-  estimateTopRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  estimateIcon: {
-    width: 42, height: 42, borderRadius: 14,
-    alignItems: "center", justifyContent: "center",
-    backgroundColor: "#E2F8EE",
-  },
-  estimateTitle: { color: NAVY, fontSize: 15, fontWeight: "900" },
-  estimateSubtitle: { color: MUTED, fontSize: 10, marginTop: 4 },
-  estimateAmount: { color: GREEN, fontSize: 31, fontWeight: "900", marginTop: 16 },
-  estimateStats: { flexDirection: "row", gap: 8, marginTop: 14 },
-  estimateStat: { flex: 1, minWidth: 0, padding: 10, borderRadius: 12, backgroundColor: "#F5F8FA" },
-  estimateStatLabel: { color: MUTED, fontSize: 10, fontWeight: "600" },
-  estimateStatValue: { color: NAVY, fontSize: 13, fontWeight: "900", marginTop: 5 },
-  remainingRow: {
-    flexDirection: "row", justifyContent: "space-between", alignItems: "center",
-    marginTop: 13, paddingTop: 12, borderTopWidth: 1, borderTopColor: BORDER,
-  },
-  remainingLabel: { color: NAVY, fontSize: 12, fontWeight: "700" },
-  remainingValue: { color: GREEN, fontSize: 16, fontWeight: "900" },
-  estimateNote: { color: MUTED, fontSize: 10, lineHeight: 15, marginTop: 12 },
-  errorTitle: { color: NAVY, fontWeight: "800", fontSize: 14 },
-  errorText: { color: "#8D4141", fontSize: 12, lineHeight: 18, marginTop: 5 },
+  errorText: { color: RED, fontSize: 12, fontWeight: "700", flex: 1 },
   retryButton: {
-    alignSelf: "flex-start",
-    marginTop: 9,
-    backgroundColor: WHITE,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: PINK,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
     borderRadius: 9,
   },
-  retryText: { color: NAVY, fontWeight: "800", fontSize: 12 },
+  retryText: { color: WHITE, fontWeight: "800", fontSize: 11.5 },
+
   monthCard: {
     backgroundColor: WHITE,
-    borderRadius: 21,
-    padding: 16,
+    borderRadius: 22,
+    padding: 14,
     borderWidth: 1,
     borderColor: BORDER,
   },
-  monthHeading: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  sectionTitle: { color: NAVY, fontSize: 17, fontWeight: "900" },
-  sectionSubtitle: { color: MUTED, fontSize: 11, marginTop: 4, lineHeight: 16 },
-  monthIcon: {
-    width: 39,
-    height: 39,
-    borderRadius: 13,
-    backgroundColor: LAVENDER,
-    alignItems: "center",
-    justifyContent: "center",
-  },
+  sectionTitle: { color: NAVY, fontSize: 16, fontWeight: "900" },
   monthNav: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 10,
-    marginTop: 17,
-    padding: 10,
+    padding: 8,
     borderRadius: 15,
-    backgroundColor: "#F8F6FF",
+    backgroundColor: BG,
+    borderWidth: 1,
+    borderColor: BORDER,
   },
   monthArrow: {
-    width: 39,
-    height: 39,
-    borderRadius: 12,
+    width: 36,
+    height: 36,
+    borderRadius: 11,
     backgroundColor: WHITE,
     borderWidth: 1,
     borderColor: BORDER,
     alignItems: "center",
     justifyContent: "center",
   },
-  disabledArrow: { opacity: 0.5 },
-  monthNameWrap: { flex: 1, alignItems: "center" },
+  disabledArrow: { opacity: 0.4 },
+  monthNameWrap: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+  },
   monthName: {
     color: NAVY,
-    fontSize: 15,
+    fontSize: 14.5,
     fontWeight: "900",
-    textAlign: "center",
   },
-  monthHint: { color: MUTED, fontSize: 10, marginTop: 3 },
-  metrics: { flexDirection: "row", gap: 10, marginTop: 13 },
+  metrics: { flexDirection: "row", gap: 10, marginTop: 12, marginBottom: 12 },
   metric: {
     flex: 1,
     borderWidth: 1,
     borderColor: BORDER,
-    borderRadius: 16,
-    padding: 12,
-    backgroundColor: "#FCFBFF",
+    borderRadius: 15,
+    padding: 11,
+    backgroundColor: "#FCFAFF",
     minWidth: 0,
   },
   metricIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 11,
+    width: 32,
+    height: 32,
+    borderRadius: 10,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 10,
+    marginBottom: 7,
   },
-  metricLabel: { color: MUTED, fontSize: 11, fontWeight: "600" },
-  metricValue: { color: NAVY, fontSize: 20, fontWeight: "900", marginTop: 5 },
-  listHeading: {
+  metricLabel: { color: MUTED, fontSize: 10.5, fontWeight: "700" },
+  metricValue: { color: NAVY, fontSize: 18, fontWeight: "900", marginTop: 2 },
+
+  allTimeHeading: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginTop: 24,
-    marginBottom: 12,
-    gap: 10,
+    marginTop: 18,
+    marginBottom: 10,
+    paddingHorizontal: 2,
+  },
+  allTimeTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
   },
   countPill: {
-    minWidth: 32,
-    height: 32,
-    borderRadius: 11,
+    minWidth: 30,
+    height: 28,
+    borderRadius: 10,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#E2F8EE",
+    backgroundColor: PINK_SOFT,
     paddingHorizontal: 9,
   },
-  countText: { color: GREEN, fontWeight: "900", fontSize: 12 },
+  countText: { color: PINK_DARK, fontWeight: "900", fontSize: 12 },
+
   listCard: {
     backgroundColor: WHITE,
     borderWidth: 1,
     borderColor: BORDER,
-    borderRadius: 19,
-    paddingHorizontal: 14,
+    borderRadius: 18,
+    paddingHorizontal: 12,
   },
   payoutRow: {
     flexDirection: "row",
-    alignItems: "flex-start",
+    alignItems: "center",
     gap: 10,
-    paddingVertical: 15,
+    paddingVertical: 12,
   },
   payoutIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 13,
-    backgroundColor: "#E2F8EE",
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: GREEN_SOFT,
     alignItems: "center",
     justifyContent: "center",
   },
-  payoutCopy: { flex: 1 },
-  payoutTitle: { color: NAVY, fontSize: 13, fontWeight: "800" },
-  payoutDate: { color: MUTED, fontSize: 11, marginTop: 5 },
-  periodText: { color: MUTED, fontSize: 10, marginTop: 4, lineHeight: 15 },
-  methodText: {
-    color: "#8A6BC6",
-    fontSize: 10,
-    fontWeight: "700",
+  payoutCopy: { flex: 1, minWidth: 0 },
+  payoutTitle: { color: NAVY, fontSize: 13.5, fontWeight: "900" },
+  metaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
     marginTop: 4,
+    flexWrap: "wrap",
   },
-  payoutAmount: { color: GREEN, fontSize: 13, fontWeight: "900", marginTop: 2 },
-  divider: { height: 1, backgroundColor: "#EDF1F5", marginLeft: 48 },
+  payoutDate: { color: MUTED, fontSize: 11, fontWeight: "600" },
+  dotSep: { color: MUTED, fontSize: 11 },
+  methodText: {
+    color: PURPLE,
+    fontSize: 10,
+    fontWeight: "800",
+  },
+  rightCol: {
+    alignItems: "flex-end",
+    gap: 6,
+  },
+  payoutAmountPill: {
+    backgroundColor: GREEN_SOFT,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 9,
+  },
+  payoutAmount: { color: GREEN, fontSize: 12.5, fontWeight: "900" },
+  receiptButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: PINK_SOFT,
+    borderWidth: 1,
+    borderColor: "#F7C8DC",
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  receiptButtonText: {
+    color: PINK_DARK,
+    fontSize: 10.5,
+    fontWeight: "900",
+  },
+  divider: { height: 1, backgroundColor: BORDER, marginLeft: 46 },
+
   emptyState: {
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 30,
-    paddingHorizontal: 16,
-  },
-  emptyIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 16,
-    backgroundColor: "#F0F3F7",
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 10,
-  },
-  emptyTitle: {
-    color: NAVY,
-    fontSize: 14,
-    fontWeight: "800",
-    textAlign: "center",
+    paddingVertical: 20,
+    gap: 6,
   },
   emptyText: {
     color: MUTED,
-    fontSize: 11,
-    lineHeight: 17,
-    textAlign: "center",
-    marginTop: 7,
+    fontSize: 12,
+    fontWeight: "700",
   },
-  allHistoryButton: {
-    marginTop: 14,
-    flexDirection: "row",
+
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(24, 12, 48, 0.7)",
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
-    paddingVertical: 13,
-    borderRadius: 14,
+    padding: 20,
+  },
+  modalCard: {
+    width: "100%",
+    maxWidth: 380,
+    borderRadius: 24,
+    backgroundColor: WHITE,
+    padding: 16,
     borderWidth: 1,
     borderColor: BORDER,
-    backgroundColor: WHITE,
   },
-  allHistoryText: { color: NAVY, fontSize: 12, fontWeight: "800" },
-  note: { color: "#8794A5", fontSize: 10, lineHeight: 16, marginTop: 14 },
+  modalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  modalTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  modalTitle: {
+    color: NAVY,
+    fontSize: 17,
+    fontWeight: "900",
+  },
+  modalClose: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    backgroundColor: BG,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  proofMetaBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: BG,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginTop: 12,
+    borderWidth: 1,
+    borderColor: BORDER,
+  },
+  proofAmount: {
+    color: GREEN,
+    fontSize: 15,
+    fontWeight: "900",
+  },
+  proofDate: {
+    color: MUTED,
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  proofImageBox: {
+    marginTop: 12,
+    height: 320,
+    borderRadius: 16,
+    backgroundColor: BG,
+    borderWidth: 1,
+    borderColor: BORDER,
+    overflow: "hidden",
+  },
+  proofImage: {
+    width: "100%",
+    height: "100%",
+  },
 });

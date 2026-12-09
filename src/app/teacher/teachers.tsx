@@ -24,14 +24,17 @@ import { supabase } from "../../lib/supabase";
 const NAVY = "#241344";
 const PURPLE = "#611CD0";
 const PURPLE_DARK = "#44109D";
-const PURPLE_BRIGHT = "#4C02F7";
+const PINK = "#E94D88";
+const PINK_DARK = "#C82D69";
+const PINK_SOFT = "#FCE8F1";
 const LAVENDER = "#EDE7FF";
-const BG = "#F3F3FF";
+const BG = "#F6F3FF";
 const MUTED = "#6B7280";
 const WHITE = "#FFFFFF";
-const BORDER = "#E8E3F5";
+const BORDER = "#E8E0F7";
 const GREEN = "#16845D";
 const GREEN_SOFT = "#EAF8F1";
+const HEADER_GRADIENT = ["#D93877", "#8B1EC4", PURPLE_DARK] as const;
 
 type Teacher = {
   id: string;
@@ -279,7 +282,7 @@ export default function TeachersDirectoryScreen() {
       <View style={styles.center}>
         <StatusBar barStyle="dark-content" backgroundColor={BG} />
         <View style={styles.loaderBadge}>
-          <ActivityIndicator size="large" color={PURPLE} />
+          <ActivityIndicator size="large" color={PINK} />
         </View>
         <Text style={styles.loadingText}>Loading teaching team…</Text>
       </View>
@@ -291,11 +294,11 @@ export default function TeachersDirectoryScreen() {
 
   return (
     <View style={styles.screen}>
-      <StatusBar barStyle="light-content" backgroundColor={PURPLE_DARK} />
+      <StatusBar barStyle="light-content" backgroundColor={PINK_DARK} />
 
       {/* Header */}
       <LinearGradient
-        colors={[PURPLE, PURPLE_DARK, PURPLE_BRIGHT]}
+        colors={HEADER_GRADIENT}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={[styles.header, { paddingTop: Math.max(insets.top, 12) + 10 }]}
@@ -320,23 +323,27 @@ export default function TeachersDirectoryScreen() {
           </View>
 
           <View style={styles.headerIcon}>
-            <Ionicons name="school" size={22} color={WHITE} />
+            <Feather name="users" size={20} color={WHITE} />
           </View>
         </View>
 
         {/* Search Input */}
         {teachers.length > 0 ? (
           <View style={styles.searchBox}>
-            <Feather name="search" size={16} color={MUTED} />
+            <Feather name="search" size={16} color={PURPLE} />
             <TextInput
               value={search}
               onChangeText={setSearch}
-              placeholder="Search colleagues by name or phone…"
+              placeholder="Search by name, subject, or phone…"
               placeholderTextColor="#9CA3AF"
               style={styles.searchInput}
             />
             {search.length > 0 ? (
-              <TouchableOpacity onPress={() => setSearch("")}>
+              <TouchableOpacity
+                onPress={() => setSearch("")}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityLabel="Clear search"
+              >
                 <Feather name="x-circle" size={16} color={MUTED} />
               </TouchableOpacity>
             ) : null}
@@ -357,19 +364,25 @@ export default function TeachersDirectoryScreen() {
               setRefreshing(true);
               void loadTeachers();
             }}
-            tintColor={PURPLE}
+            tintColor={PINK}
           />
         }
       >
         <View style={styles.sectionHeading}>
-          <View>
-            <Text style={styles.sectionTitle}>Teaching team</Text>
-            <Text style={styles.sectionSubtitle}>
-              Active educators in your institute
-            </Text>
+          <View style={styles.sectionHeadingLeft}>
+            <View style={styles.sectionIconBox}>
+              <Feather name="user-check" size={16} color={PINK_DARK} />
+            </View>
+            <View>
+              <Text style={styles.sectionTitle}>Teaching team</Text>
+              <Text style={styles.sectionSubtitle}>
+                Active educators in your institute
+              </Text>
+            </View>
           </View>
 
           <View style={styles.countPill}>
+            <Feather name="users" size={12} color={PINK_DARK} />
             <Text style={styles.countText}>
               {filteredTeachers.length}{" "}
               {filteredTeachers.length === 1 ? "Member" : "Members"}
@@ -380,7 +393,7 @@ export default function TeachersDirectoryScreen() {
         {errorMessage ? (
           <View style={styles.emptyCard}>
             <View style={[styles.emptyIcon, { backgroundColor: "#FFF0F2" }]}>
-              <Feather name="alert-circle" size={28} color="#D94356" />
+              <Feather name="alert-circle" size={26} color="#D94356" />
             </View>
             <Text style={styles.emptyTitle}>Unable to load teachers</Text>
             <Text style={styles.emptyText}>{errorMessage}</Text>
@@ -391,13 +404,14 @@ export default function TeachersDirectoryScreen() {
                 void loadTeachers();
               }}
             >
+              <Feather name="refresh-cw" size={14} color={WHITE} />
               <Text style={styles.retryText}>Try again</Text>
             </TouchableOpacity>
           </View>
         ) : teachers.length === 0 ? (
           <View style={styles.emptyCard}>
             <View style={styles.emptyIcon}>
-              <Ionicons name="people" size={28} color={PURPLE} />
+              <Feather name="users" size={26} color={PINK_DARK} />
             </View>
             <Text style={styles.emptyTitle}>No other teachers yet</Text>
             <Text style={styles.emptyText}>
@@ -408,11 +422,11 @@ export default function TeachersDirectoryScreen() {
         ) : filteredTeachers.length === 0 ? (
           <View style={styles.emptyCard}>
             <View style={styles.emptyIcon}>
-              <Feather name="search" size={26} color={PURPLE} />
+              <Feather name="search" size={26} color={PINK_DARK} />
             </View>
             <Text style={styles.emptyTitle}>No matching teachers</Text>
             <Text style={styles.emptyText}>
-              Try searching with a different name or phone number.
+              Try searching with a different name, subject, or phone number.
             </Text>
           </View>
         ) : (
@@ -426,7 +440,7 @@ export default function TeachersDirectoryScreen() {
                 key={teacher.id}
                 style={styles.teacherCard}
                 onPress={() => setSelectedTeacher(teacher)}
-                activeOpacity={0.85}
+                activeOpacity={0.86}
                 accessibilityRole="button"
                 accessibilityLabel={`View ${name}'s profile`}
               >
@@ -440,7 +454,7 @@ export default function TeachersDirectoryScreen() {
                       />
                     ) : (
                       <LinearGradient
-                        colors={["#F1EBFF", "#DFD3FF"]}
+                        colors={[PINK_SOFT, LAVENDER]}
                         style={styles.avatarGradient}
                       >
                         <Text style={styles.initials}>{initials}</Text>
@@ -457,7 +471,7 @@ export default function TeachersDirectoryScreen() {
                         <Feather
                           name="chevron-right"
                           size={15}
-                          color={PURPLE}
+                          color={PINK_DARK}
                         />
                       </View>
                     </View>
@@ -470,6 +484,7 @@ export default function TeachersDirectoryScreen() {
 
                       {teacher.subject ? (
                         <View style={styles.subjectPill}>
+                          <Feather name="book-open" size={11} color={PURPLE} />
                           <Text style={styles.subjectPillText} numberOfLines={1}>
                             {teacher.subject}
                           </Text>
@@ -503,7 +518,7 @@ export default function TeachersDirectoryScreen() {
                   >
                     <Feather
                       name="phone-call"
-                      size={15}
+                      size={14}
                       color={hasPhone ? PURPLE : MUTED}
                     />
                     <Text
@@ -568,12 +583,12 @@ export default function TeachersDirectoryScreen() {
               onPress={() => setSelectedTeacher(null)}
               accessibilityLabel="Close teacher profile"
             >
-              <Feather name="x" size={20} color={NAVY} />
+              <Feather name="x" size={19} color={NAVY} />
             </TouchableOpacity>
 
             {/* Large Framed Profile Image */}
             <LinearGradient
-              colors={[PURPLE, PURPLE_DARK, PURPLE_BRIGHT]}
+              colors={HEADER_GRADIENT}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={styles.modalPhotoRing}
@@ -603,6 +618,7 @@ export default function TeachersDirectoryScreen() {
 
               {selectedTeacher?.subject ? (
                 <View style={styles.subjectPill}>
+                  <Feather name="book-open" size={11} color={PURPLE} />
                   <Text style={styles.subjectPillText}>
                     {selectedTeacher.subject}
                   </Text>
@@ -614,7 +630,7 @@ export default function TeachersDirectoryScreen() {
             <View style={styles.modalDetailsBox}>
               <View style={styles.detailRow}>
                 <View style={styles.detailIcon}>
-                  <Feather name="phone" size={15} color={PURPLE} />
+                  <Feather name="phone" size={15} color={PINK_DARK} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.detailLabel}>Mobile Number</Text>
@@ -627,7 +643,7 @@ export default function TeachersDirectoryScreen() {
               {selectedTeacher?.qualification ? (
                 <View style={styles.detailRow}>
                   <View style={styles.detailIcon}>
-                    <Ionicons name="ribbon-outline" size={16} color={PURPLE} />
+                    <Feather name="award" size={15} color={PINK_DARK} />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.detailLabel}>Qualification</Text>
@@ -641,7 +657,7 @@ export default function TeachersDirectoryScreen() {
               {selectedTeacher?.email ? (
                 <View style={styles.detailRow}>
                   <View style={styles.detailIcon}>
-                    <Feather name="mail" size={15} color={PURPLE} />
+                    <Feather name="mail" size={15} color={PINK_DARK} />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.detailLabel}>Email Address</Text>
@@ -654,7 +670,7 @@ export default function TeachersDirectoryScreen() {
 
               <View style={[styles.detailRow, { borderBottomWidth: 0 }]}>
                 <View style={styles.detailIcon}>
-                  <Ionicons name="school-outline" size={16} color={PURPLE} />
+                  <Feather name="briefcase" size={15} color={PINK_DARK} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.detailLabel}>Designation</Text>
@@ -678,7 +694,7 @@ export default function TeachersDirectoryScreen() {
                 }}
                 activeOpacity={0.85}
               >
-                <Feather name="phone-call" size={16} color={WHITE} />
+                <Feather name="phone-call" size={15} color={WHITE} />
                 <Text style={styles.modalPrimaryActionText}>Call Now</Text>
               </TouchableOpacity>
 
@@ -721,7 +737,7 @@ const styles = StyleSheet.create({
     width: 60,
     height: 60,
     borderRadius: 18,
-    backgroundColor: LAVENDER,
+    backgroundColor: PINK_SOFT,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -744,24 +760,26 @@ const styles = StyleSheet.create({
     borderRadius: 13,
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.28)",
-    backgroundColor: "rgba(255,255,255,0.12)",
+    backgroundColor: "rgba(255,255,255,0.16)",
     alignItems: "center",
     justifyContent: "center",
   },
   headerText: { flex: 1 },
   eyebrow: {
-    color: "#E9DDFF",
+    color: "#FFE0EC",
     fontSize: 9,
     fontWeight: "900",
-    letterSpacing: 1.4,
+    letterSpacing: 1.5,
   },
   title: { color: WHITE, fontSize: 24, fontWeight: "900", marginTop: 2 },
-  subtitle: { color: "#F0EAFE", fontSize: 12, marginTop: 2 },
+  subtitle: { color: "#F7E6FF", fontSize: 12, fontWeight: "600", marginTop: 2 },
   headerIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 14,
+    width: 40,
+    height: 40,
+    borderRadius: 13,
     backgroundColor: "rgba(255,255,255,0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.26)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -771,7 +789,7 @@ const styles = StyleSheet.create({
     backgroundColor: WHITE,
     borderRadius: 14,
     paddingHorizontal: 13,
-    height: 42,
+    height: 44,
     marginTop: 15,
     gap: 9,
   },
@@ -779,6 +797,7 @@ const styles = StyleSheet.create({
     flex: 1,
     color: NAVY,
     fontSize: 13,
+    fontWeight: "600",
     paddingVertical: 0,
   },
 
@@ -791,15 +810,32 @@ const styles = StyleSheet.create({
     marginBottom: 14,
     gap: 10,
   },
-  sectionTitle: { color: NAVY, fontSize: 19, fontWeight: "900" },
-  sectionSubtitle: { color: MUTED, fontSize: 12, marginTop: 2 },
+  sectionHeadingLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    flex: 1,
+  },
+  sectionIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    backgroundColor: PINK_SOFT,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sectionTitle: { color: NAVY, fontSize: 18, fontWeight: "900" },
+  sectionSubtitle: { color: MUTED, fontSize: 11.5, fontWeight: "600", marginTop: 2 },
   countPill: {
-    backgroundColor: LAVENDER,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: PINK_SOFT,
     borderRadius: 11,
     paddingHorizontal: 11,
     paddingVertical: 6,
   },
-  countText: { color: PURPLE, fontSize: 11.5, fontWeight: "900" },
+  countText: { color: PINK_DARK, fontSize: 11.5, fontWeight: "900" },
 
   teacherCard: {
     backgroundColor: WHITE,
@@ -808,7 +844,7 @@ const styles = StyleSheet.create({
     borderColor: BORDER,
     padding: 14,
     marginBottom: 12,
-    shadowColor: "#44109D",
+    shadowColor: PURPLE_DARK,
     shadowOpacity: 0.05,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 },
@@ -824,7 +860,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     overflow: "hidden",
     borderWidth: 1.5,
-    borderColor: "#DDD1FF",
+    borderColor: PINK_SOFT,
   },
   avatarGradient: {
     width: "100%",
@@ -833,7 +869,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   photo: { width: "100%", height: "100%" },
-  initials: { color: PURPLE, fontSize: 21, fontWeight: "900" },
+  initials: { color: PINK_DARK, fontSize: 20, fontWeight: "900" },
   teacherInfo: { flex: 1, minWidth: 0 },
   nameRow: {
     flexDirection: "row",
@@ -843,10 +879,10 @@ const styles = StyleSheet.create({
   },
   teacherName: { flex: 1, color: NAVY, fontSize: 15.5, fontWeight: "900" },
   viewHintBadge: {
-    width: 26,
-    height: 26,
-    borderRadius: 8,
-    backgroundColor: "#F5F2FF",
+    width: 28,
+    height: 28,
+    borderRadius: 9,
+    backgroundColor: PINK_SOFT,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -855,7 +891,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexWrap: "wrap",
     gap: 6,
-    marginTop: 5,
+    marginTop: 6,
   },
   rolePill: {
     flexDirection: "row",
@@ -869,11 +905,14 @@ const styles = StyleSheet.create({
   activeDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: GREEN },
   roleText: { color: GREEN, fontSize: 10.5, fontWeight: "800" },
   subjectPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
     backgroundColor: LAVENDER,
     borderRadius: 9,
     paddingHorizontal: 8,
     paddingVertical: 4,
-    maxWidth: 140,
+    maxWidth: 145,
   },
   subjectPillText: {
     color: PURPLE,
@@ -917,7 +956,7 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: 18,
-    backgroundColor: LAVENDER,
+    backgroundColor: PINK_SOFT,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -936,7 +975,10 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   retryButton: {
-    backgroundColor: PURPLE,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    backgroundColor: PINK,
     paddingHorizontal: 18,
     paddingVertical: 11,
     borderRadius: 12,
@@ -962,8 +1004,8 @@ const styles = StyleSheet.create({
     paddingBottom: 20,
     alignItems: "center",
     borderWidth: 1,
-    borderColor: "#E7E0FA",
-    shadowColor: "#1B0B39",
+    borderColor: BORDER,
+    shadowColor: PURPLE_DARK,
     shadowOpacity: 0.22,
     shadowRadius: 24,
     shadowOffset: { width: 0, height: 12 },
@@ -977,7 +1019,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 12,
-    backgroundColor: "#F4F1FC",
+    backgroundColor: BG,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1000,12 +1042,12 @@ const styles = StyleSheet.create({
     width: "100%",
     height: "100%",
     borderRadius: 30,
-    backgroundColor: LAVENDER,
+    backgroundColor: PINK_SOFT,
     alignItems: "center",
     justifyContent: "center",
   },
   modalInitials: {
-    color: PURPLE,
+    color: PINK_DARK,
     fontSize: 44,
     fontWeight: "900",
   },
@@ -1046,7 +1088,7 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 11,
-    backgroundColor: LAVENDER,
+    backgroundColor: PINK_SOFT,
     alignItems: "center",
     justifyContent: "center",
   },

@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Animated,
+  Easing,
   Linking,
   Platform,
   StatusBar,
@@ -13,7 +15,7 @@ import {
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, WebViewMessageEvent } from "react-native-webview";
 import * as Sharing from "expo-sharing";
 import * as FileSystem from "expo-file-system/legacy";
@@ -22,17 +24,20 @@ import { supabase } from "../../lib/supabase";
 const C = {
   purple: "#611CD0",
   purpleDark: "#44109D",
-  purpleBright: "#4C02F7",
+  pink: "#E94D88",
+  pinkDark: "#C82D69",
+  pinkSoft: "#FCE8F1",
   navy: "#241344",
-  bg: "#F5F3FF",
+  bg: "#F6F3FF",
   white: "#FFFFFF",
   muted: "#6B7280",
-  border: "#E8E3F5",
+  border: "#E8E0F7",
   lavender: "#EDE7FF",
   red: "#D9535D",
   green: "#16845D",
 };
 
+const HEADER_GRADIENT = ["#D93877", "#8B1EC4", C.purpleDark] as const;
 const BUCKET = "institute-books";
 const SIGNED_URL_EXPIRY = 3600;
 
@@ -76,10 +81,6 @@ function resolveExternalPdfUrl(rawUrl: string) {
   return trimmed;
 }
 
-/**
- * Generates an HTML wrapper powered by Mozilla PDF.js (v3.11)
- * so Android WebView renders large PDFs locally without Google Docs Viewer limits.
- */
 function buildPdfJsHtml(fileUri: string) {
   const safeUri = JSON.stringify(fileUri);
   return `<!DOCTYPE html>
@@ -90,7 +91,7 @@ function buildPdfJsHtml(fileUri: string) {
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
-      background: #ECE9F7;
+      background: #EFEBF9;
       width: 100%;
       min-height: 100%;
       overflow-x: auto;
@@ -108,7 +109,7 @@ function buildPdfJsHtml(fileUri: string) {
     .page-wrap {
       background: #FFFFFF;
       box-shadow: 0 2px 10px rgba(36, 19, 68, 0.12);
-      border-radius: 6px;
+      border-radius: 8px;
       overflow: hidden;
       position: relative;
       display: flex;
@@ -124,11 +125,11 @@ function buildPdfJsHtml(fileUri: string) {
       position: absolute;
       bottom: 8px;
       right: 8px;
-      background: rgba(36, 19, 68, 0.72);
+      background: rgba(200, 45, 105, 0.85);
       color: #fff;
       font-size: 10px;
       font-weight: 700;
-      padding: 2px 7px;
+      padding: 2px 8px;
       border-radius: 6px;
       pointer-events: none;
     }
@@ -242,7 +243,6 @@ function buildPdfJsHtml(fileUri: string) {
           pdfDoc = await loadingTask.promise;
           const total = pdfDoc.numPages;
 
-          // Estimate initial page aspect ratio from page 1 for smooth scrolling
           const firstPage = await pdfDoc.getPage(1);
           const firstVp = firstPage.getViewport({ scale: 1 });
           const estWidth = Math.max(window.innerWidth - 16, 280);
@@ -294,8 +294,166 @@ function buildPdfJsHtml(fileUri: string) {
 </html>`;
 }
 
+function AnimatedBookLoader({
+  progress,
+  label,
+}: {
+  progress?: number | null;
+  label: string;
+}) {
+  const pulse = useRef(new Animated.Value(0)).current;
+  const spin = useRef(new Animated.Value(0)).current;
+  const barAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const pulseLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, {
+          toValue: 1,
+          duration: 1100,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulse, {
+          toValue: 0,
+          duration: 1100,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+
+    const spinLoop = Animated.loop(
+      Animated.timing(spin, {
+        toValue: 1,
+        duration: 2400,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }),
+    );
+
+    const barLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(barAnim, {
+          toValue: 1,
+          duration: 950,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(barAnim, {
+          toValue: 0,
+          duration: 950,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+
+    pulseLoop.start();
+    spinLoop.start();
+    barLoop.start();
+
+    return () => {
+      pulseLoop.stop();
+      spinLoop.stop();
+      barLoop.stop();
+    };
+  }, [pulse, spin, barAnim]);
+
+  const ringScale = pulse.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.92, 1.18],
+  });
+  const ringOpacity = pulse.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.45, 0.08],
+  });
+  const bookBounce = pulse.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, -5],
+  });
+  const rotate = spin.interpolate({
+    inputRange: [0, 1],
+    outputRange: ["0deg", "360deg"],
+  });
+  const shimmerX = barAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-90, 130],
+  });
+
+  return (
+    <View style={styles.loaderCard}>
+      <View style={styles.loaderVisual}>
+        <Animated.View
+          style={[
+            styles.pulseRing,
+            {
+              transform: [{ scale: ringScale }],
+              opacity: ringOpacity,
+            },
+          ]}
+        />
+
+        <Animated.View
+          style={[
+            styles.orbitRing,
+            {
+              transform: [{ rotate }],
+            },
+          ]}
+        >
+          <View style={styles.orbitDot} />
+        </Animated.View>
+
+        <Animated.View
+          style={{
+            transform: [{ translateY: bookBounce }],
+          }}
+        >
+          <LinearGradient
+            colors={HEADER_GRADIENT}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.bookBadge}
+          >
+            <Feather name="book-open" size={28} color={C.white} />
+          </LinearGradient>
+        </Animated.View>
+      </View>
+
+      <Text style={styles.loadingTitle}>{label}</Text>
+
+      {typeof progress === "number" ? (
+        <View style={styles.progressWrap}>
+          <View style={styles.progressTrack}>
+            <LinearGradient
+              colors={[C.pink, C.purple]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={[styles.progressFill, { width: `${progress}%` }]}
+            />
+          </View>
+          <Text style={styles.progressPercent}>{progress}%</Text>
+        </View>
+      ) : (
+        <View style={styles.progressTrack}>
+          <Animated.View
+            style={[
+              styles.shimmerBar,
+              {
+                transform: [{ translateX: shimmerX }],
+              },
+            ]}
+          />
+        </View>
+      )}
+    </View>
+  );
+}
+
 export default function TeacherBookViewer() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{
     bookId?: string | string[];
   }>();
@@ -375,10 +533,6 @@ export default function TeacherBookViewer() {
     return { url: data.signedUrl, external: false };
   }, []);
 
-  /**
-   * Downloads the PDF to local cache so large files (up to 50MB+) open reliably
-   * without Google Docs Viewer's 25MB proxy size error.
-   */
   const downloadToLocalCache = useCallback(
     async (url: string, bookRecord: Book, isCurrent: () => boolean) => {
       const cacheDir = FileSystem.cacheDirectory;
@@ -423,9 +577,7 @@ export default function TeacherBookViewer() {
       const result = await downloadResumable.downloadAsync();
       if (!result || result.status < 200 || result.status >= 300) {
         await FileSystem.deleteAsync(localPath, { idempotent: true });
-        throw new Error(
-          "Could not download the PDF file. If this is an external link, try opening it externally.",
-        );
+        throw new Error("Could not download the PDF file.");
       }
 
       return result.uri;
@@ -488,9 +640,7 @@ export default function TeacherBookViewer() {
       }
 
       if (activeMemberships.length > 1) {
-        throw new Error(
-          "Multiple active institute profiles found. Please select your institute first.",
-        );
+        throw new Error("Multiple active institute profiles found.");
       }
 
       const instituteId = activeMemberships[0].institute_id;
@@ -518,7 +668,6 @@ export default function TeacherBookViewer() {
       setRemotePdfUrl(resolved.url);
       setIsExternalSource(resolved.external);
 
-      // Download locally so even 30-50 MB PDFs render smoothly
       const cachedUri = await downloadToLocalCache(
         resolved.url,
         bookRecord,
@@ -577,10 +726,7 @@ export default function TeacherBookViewer() {
 
       const canShare = await Sharing.isAvailableAsync();
       if (!canShare) {
-        Alert.alert(
-          "PDF ready",
-          "Sharing is not available on this device.",
-        );
+        Alert.alert("PDF ready", "Sharing is not available on this device.");
         return;
       }
 
@@ -648,48 +794,24 @@ export default function TeacherBookViewer() {
     }
   };
 
-  if (loading) {
-    return (
-      <SafeAreaView style={styles.screen} edges={["top", "bottom"]}>
-        <StatusBar backgroundColor={C.bg} barStyle="dark-content" />
-        <View style={styles.center}>
-          <View style={styles.loadingIcon}>
-            <ActivityIndicator size="large" color={C.purple} />
-          </View>
-          <Text style={styles.loadingTitle}>
-            {downloadProgress !== null
-              ? `Preparing book (${downloadProgress}%)…`
-              : "Loading book…"}
-          </Text>
-          {downloadProgress !== null ? (
-            <View style={styles.progressTrack}>
-              <View
-                style={[
-                  styles.progressFill,
-                  { width: `${downloadProgress}%` },
-                ]}
-              />
-            </View>
-          ) : null}
-          <Text style={styles.loadingHint}>
-            Caching locally for fast, lag-free reading
-          </Text>
-        </View>
-      </SafeAreaView>
-    );
-  }
-
   return (
-    <SafeAreaView style={styles.screen} edges={["top", "bottom"]}>
-      <StatusBar backgroundColor={C.purpleDark} barStyle="light-content" />
+    <View style={[styles.screen, { paddingBottom: insets.bottom }]}>
+      <StatusBar
+        translucent
+        backgroundColor="transparent"
+        barStyle="light-content"
+      />
       <Stack.Screen options={{ headerShown: false }} />
 
-      {/* Header */}
+      {/* Pink & Purple Gradient Header extending behind System Status Bar */}
       <LinearGradient
-        colors={[C.purple, C.purpleDark, C.purpleBright]}
+        colors={HEADER_GRADIENT}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
-        style={styles.header}
+        style={[
+          styles.header,
+          { paddingTop: Math.max(insets.top, 14) + 8 },
+        ]}
       >
         <TouchableOpacity
           accessibilityRole="button"
@@ -707,16 +829,24 @@ export default function TeacherBookViewer() {
           </Text>
           <View style={styles.headerMetaRow}>
             <Feather
-              name={isExternalSource ? "link-2" : "check-circle"}
+              name={
+                loading
+                  ? "loader"
+                  : isExternalSource
+                    ? "link-2"
+                    : "book-open"
+              }
               size={11}
-              color="#E9DDFF"
+              color="#FFE0EC"
             />
             <Text style={styles.headerSubtitle}>
-              {pageInfo.total > 0
-                ? `Page ${pageInfo.current} of ${pageInfo.total}`
-                : isExternalSource
-                  ? "External PDF"
-                  : "Offline Cached PDF"}
+              {loading
+                ? "Preparing book…"
+                : pageInfo.total > 0
+                  ? `Page ${pageInfo.current} of ${pageInfo.total}`
+                  : isExternalSource
+                    ? "External PDF"
+                    : "PDF Document"}
             </Text>
           </View>
         </View>
@@ -733,10 +863,21 @@ export default function TeacherBookViewer() {
       </LinearGradient>
 
       {/* Body */}
-      {error ? (
+      {loading ? (
+        <View style={styles.center}>
+          <AnimatedBookLoader
+            progress={downloadProgress}
+            label={
+              downloadProgress !== null
+                ? "Downloading book…"
+                : "Opening book…"
+            }
+          />
+        </View>
+      ) : error ? (
         <View style={styles.center}>
           <View style={styles.errorIcon}>
-            <Feather name="alert-circle" size={26} color={C.red} />
+            <Feather name="alert-circle" size={28} color={C.red} />
           </View>
           <Text style={styles.errorTitle}>Unable to open book</Text>
           <Text style={styles.errorMessage}>{error}</Text>
@@ -759,7 +900,7 @@ export default function TeacherBookViewer() {
                 onPress={openExternal}
                 activeOpacity={0.85}
               >
-                <Feather name="external-link" size={15} color={C.purple} />
+                <Feather name="external-link" size={15} color={C.pinkDark} />
                 <Text style={styles.secondaryButtonText}>Open in Browser</Text>
               </TouchableOpacity>
             ) : null}
@@ -811,15 +952,14 @@ export default function TeacherBookViewer() {
 
             {webLoading && !viewerError && (
               <View style={styles.loadingOverlay}>
-                <ActivityIndicator size="large" color={C.purple} />
-                <Text style={styles.overlayText}>Rendering pages…</Text>
+                <AnimatedBookLoader label="Rendering pages…" />
               </View>
             )}
 
             {viewerError && (
               <View style={styles.viewerError}>
                 <View style={styles.errorIcon}>
-                  <Feather name="file-text" size={26} color={C.purple} />
+                  <Feather name="file-text" size={28} color={C.pinkDark} />
                 </View>
                 <Text style={styles.errorTitle}>In-app preview failed</Text>
                 <Text style={styles.errorMessage}>
@@ -861,9 +1001,9 @@ export default function TeacherBookViewer() {
                     disabled={zoom <= 0.75}
                   >
                     <Feather
-                      name="minus"
+                      name="zoom-out"
                       size={15}
-                      color={zoom <= 0.75 ? C.muted : C.navy}
+                      color={zoom <= 0.75 ? C.muted : C.pinkDark}
                     />
                   </TouchableOpacity>
 
@@ -878,9 +1018,9 @@ export default function TeacherBookViewer() {
                     disabled={zoom >= 2.5}
                   >
                     <Feather
-                      name="plus"
+                      name="zoom-in"
                       size={15}
-                      color={zoom >= 2.5 ? C.muted : C.navy}
+                      color={zoom >= 2.5 ? C.muted : C.pinkDark}
                     />
                   </TouchableOpacity>
                 </View>
@@ -909,18 +1049,18 @@ export default function TeacherBookViewer() {
               activeOpacity={0.8}
             >
               {sharingFile ? (
-                <ActivityIndicator size="small" color={C.purple} />
+                <ActivityIndicator size="small" color={C.pink} />
               ) : (
-                <Feather name="share" size={16} color={C.purple} />
+                <Feather name="download" size={16} color={C.pinkDark} />
               )}
               <Text style={styles.bottomActionText}>
-                {sharingFile ? "Opening…" : "Save / Open"}
+                {sharingFile ? "Saving…" : "Save / Share"}
               </Text>
             </TouchableOpacity>
           </View>
         </View>
       ) : null}
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -930,9 +1070,10 @@ const styles = StyleSheet.create({
     backgroundColor: C.bg,
   },
   header: {
-    minHeight: 66,
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingBottom: 14,
+    borderBottomLeftRadius: 22,
+    borderBottomRightRadius: 22,
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
@@ -940,10 +1081,10 @@ const styles = StyleSheet.create({
   headerButton: {
     width: 40,
     height: 40,
-    borderRadius: 12,
+    borderRadius: 13,
     backgroundColor: "rgba(255,255,255,0.16)",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.2)",
+    borderColor: "rgba(255,255,255,0.26)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -954,7 +1095,7 @@ const styles = StyleSheet.create({
   headerTitle: {
     color: C.white,
     fontSize: 16,
-    fontWeight: "800",
+    fontWeight: "900",
   },
   headerMetaRow: {
     flexDirection: "row",
@@ -963,16 +1104,16 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   headerSubtitle: {
-    color: "#E9DDFF",
+    color: "#FFE0EC",
     fontSize: 11,
-    fontWeight: "600",
+    fontWeight: "700",
   },
 
   readerContainer: {
     flex: 1,
     paddingHorizontal: 10,
     paddingTop: 10,
-    paddingBottom: 6,
+    paddingBottom: 8,
   },
   viewer: {
     flex: 1,
@@ -984,66 +1125,127 @@ const styles = StyleSheet.create({
   },
   webview: {
     flex: 1,
-    backgroundColor: "#ECE9F7",
+    backgroundColor: "#EFEBF9",
   },
 
-  loadingIcon: {
-    width: 62,
-    height: 62,
-    borderRadius: 20,
-    backgroundColor: C.lavender,
+  // Animated Loader Styles
+  loaderCard: {
     alignItems: "center",
     justifyContent: "center",
+    paddingHorizontal: 28,
+    paddingVertical: 26,
+    borderRadius: 24,
+    backgroundColor: C.white,
+    borderWidth: 1,
+    borderColor: C.border,
+    shadowColor: C.purpleDark,
+    shadowOpacity: 0.08,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 4,
+    minWidth: 230,
+  },
+  loaderVisual: {
+    width: 96,
+    height: 96,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  pulseRing: {
+    position: "absolute",
+    width: 88,
+    height: 88,
+    borderRadius: 44,
+    backgroundColor: C.pinkSoft,
+  },
+  orbitRing: {
+    position: "absolute",
+    width: 82,
+    height: 82,
+    borderRadius: 41,
+    borderWidth: 1.5,
+    borderColor: "#E8C6F7",
+    borderStyle: "dashed",
+    alignItems: "center",
+  },
+  orbitDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: C.pink,
+    marginTop: -5,
+  },
+  bookBadge: {
+    width: 60,
+    height: 60,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: C.pinkDark,
+    shadowOpacity: 0.25,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 5,
   },
   loadingTitle: {
     color: C.navy,
     fontSize: 15,
-    fontWeight: "800",
+    fontWeight: "900",
     marginTop: 14,
   },
-  loadingHint: {
-    color: C.muted,
-    fontSize: 12,
-    marginTop: 6,
+  progressWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 12,
   },
   progressTrack: {
-    width: 210,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: C.lavender,
+    width: 160,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: C.pinkSoft,
     overflow: "hidden",
     marginTop: 12,
   },
   progressFill: {
     height: "100%",
-    backgroundColor: C.purple,
-    borderRadius: 3,
+    borderRadius: 4,
+  },
+  shimmerBar: {
+    width: 75,
+    height: "100%",
+    borderRadius: 4,
+    backgroundColor: C.pink,
+  },
+  progressPercent: {
+    color: C.pinkDark,
+    fontSize: 11.5,
+    fontWeight: "900",
+    marginTop: 12,
   },
   loadingOverlay: {
     ...StyleSheet.absoluteFill,
     zIndex: 2,
-    backgroundColor: C.white,
+    backgroundColor: "rgba(246, 243, 255, 0.94)",
     alignItems: "center",
     justifyContent: "center",
-    gap: 10,
-  },
-  overlayText: {
-    color: C.muted,
-    fontSize: 13,
-    fontWeight: "600",
   },
 
   bottomBar: {
     minHeight: 54,
     marginTop: 9,
-    marginBottom: 2,
     backgroundColor: C.white,
     borderWidth: 1,
     borderColor: C.border,
-    borderRadius: 15,
+    borderRadius: 16,
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 6,
+    shadowColor: C.purpleDark,
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 2,
   },
   zoomGroup: {
     flexDirection: "row",
@@ -1052,10 +1254,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
   },
   zoomBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 9,
-    backgroundColor: C.bg,
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: C.pinkSoft,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1063,8 +1265,8 @@ const styles = StyleSheet.create({
     minWidth: 42,
     textAlign: "center",
     color: C.navy,
-    fontSize: 11,
-    fontWeight: "800",
+    fontSize: 11.5,
+    fontWeight: "900",
   },
   bottomAction: {
     flex: 1,
@@ -1077,7 +1279,7 @@ const styles = StyleSheet.create({
   bottomActionText: {
     color: C.navy,
     fontSize: 12,
-    fontWeight: "800",
+    fontWeight: "900",
   },
   actionDivider: {
     width: 1,
@@ -1092,10 +1294,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 28,
   },
   errorIcon: {
-    width: 60,
-    height: 60,
-    borderRadius: 18,
-    backgroundColor: C.lavender,
+    width: 62,
+    height: 62,
+    borderRadius: 20,
+    backgroundColor: C.pinkSoft,
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 12,
@@ -1124,7 +1326,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 12,
     borderRadius: 13,
-    backgroundColor: C.purple,
+    backgroundColor: C.pink,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -1133,29 +1335,29 @@ const styles = StyleSheet.create({
   primaryButtonText: {
     color: C.white,
     fontSize: 13,
-    fontWeight: "800",
+    fontWeight: "900",
   },
   secondaryButton: {
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderRadius: 13,
-    backgroundColor: C.lavender,
+    backgroundColor: C.pinkSoft,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
   },
   secondaryButtonText: {
-    color: C.purple,
+    color: C.pinkDark,
     fontSize: 13,
-    fontWeight: "800",
+    fontWeight: "900",
   },
   tryAgain: {
     marginTop: 14,
     padding: 8,
   },
   tryAgainText: {
-    color: C.purple,
+    color: C.pinkDark,
     fontSize: 13,
     fontWeight: "800",
   },

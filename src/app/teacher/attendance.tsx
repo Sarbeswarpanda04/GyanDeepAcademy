@@ -18,15 +18,18 @@ import { supabase } from "../../lib/supabase";
 
 const PURPLE = "#611CD0";
 const PURPLE_DARK = "#44109D";
-const PURPLE_BRIGHT = "#4C02F7";
+const PINK = "#E94D88";
+const PINK_DARK = "#C82D69";
+const PINK_SOFT = "#FCE8F1";
 const NAVY = "#241344";
-const BLUE = PURPLE;
-const BG = "#F3F3FF";
+const BG = "#F6F3FF";
 const WHITE = "#FFFFFF";
-const MUTED = "#718096";
-const BORDER = "#E8E3F5";
+const MUTED = "#6B7280";
+const BORDER = "#E8E0F7";
 const GREEN = "#18845D";
+const GREEN_SOFT = "#E7F8F0";
 const LAVENDER = "#EDE7FF";
+const HEADER_GRADIENT = ["#D93877", "#8B1EC4", PURPLE_DARK] as const;
 
 type TeacherLink = {
   id: string;
@@ -218,6 +221,8 @@ export default function TeacherAttendanceScreen() {
 
   const chosenDate = parseIso(selectedDate);
   const selectedDay = DAYS[chosenDate.getDay()];
+  const todayIso = isoDate(new Date());
+
   const weekDates = useMemo(() => {
     const start = new Date(chosenDate);
     start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
@@ -285,9 +290,12 @@ export default function TeacherAttendanceScreen() {
   );
 
   const markedPeriods = scheduled.filter((row) => row.marked).length;
+  const completionPercent = scheduled.length
+    ? Math.round((markedPeriods / scheduled.length) * 100)
+    : 0;
 
   const openMarking = (row: (typeof scheduled)[number]) => {
-    if (selectedDate > isoDate(new Date())) {
+    if (selectedDate > todayIso) {
       Alert.alert(
         "Future date",
         "Attendance cannot be marked for a future date.",
@@ -312,9 +320,10 @@ export default function TeacherAttendanceScreen() {
 
   return (
     <View style={styles.screen}>
-      <StatusBar barStyle="light-content" backgroundColor={PURPLE_DARK} />
+      <StatusBar barStyle="light-content" backgroundColor={PINK_DARK} />
+
       <LinearGradient
-        colors={[PURPLE, PURPLE_DARK, PURPLE_BRIGHT]}
+        colors={HEADER_GRADIENT}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={[styles.header, { paddingTop: Math.max(insets.top, 12) + 8 }]}
@@ -325,16 +334,19 @@ export default function TeacherAttendanceScreen() {
             style={styles.backButton}
             accessibilityLabel="Go back"
           >
-            <Feather name="chevron-left" size={25} color={WHITE} />
+            <Feather name="chevron-left" size={23} color={WHITE} />
           </TouchableOpacity>
+
           <View style={styles.headerText}>
+            <Text style={styles.eyebrow}>TEACHER PORTAL</Text>
             <Text style={styles.title}>Attendance</Text>
-            <Text style={styles.subtitle}>
+            <Text style={styles.subtitle} numberOfLines={1}>
               {teacher?.full_name
                 ? `Hello, ${teacher.full_name.split(/\s+/)[0]}`
                 : "Your teaching schedule"}
             </Text>
           </View>
+
           <TouchableOpacity
             onPress={() => {
               setRefreshing(true);
@@ -343,20 +355,43 @@ export default function TeacherAttendanceScreen() {
             style={styles.refreshButton}
             accessibilityLabel="Refresh timetable"
           >
-            <Feather name="refresh-cw" size={19} color={WHITE} />
+            <Feather name="refresh-cw" size={18} color={WHITE} />
           </TouchableOpacity>
         </View>
 
+        {/* Month & Today Quick Bar */}
+        <View style={styles.monthBar}>
+          <Text style={styles.monthLabel}>
+            {chosenDate.toLocaleDateString("en-IN", {
+              month: "long",
+              year: "numeric",
+            })}
+          </Text>
+          {selectedDate !== todayIso && (
+            <TouchableOpacity
+              style={styles.todayChip}
+              onPress={() => setSelectedDate(todayIso)}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.todayChipText}>Today</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {/* Weekly Date Strip */}
         <View style={styles.weekStrip}>
           {weekDates.map((day) => {
             const value = isoDate(day);
             const active = value === selectedDate;
-            const future = value > isoDate(new Date());
+            const future = value > todayIso;
+            const isToday = value === todayIso;
+
             return (
               <TouchableOpacity
                 key={value}
                 style={[styles.dayCell, active && styles.dayCellActive]}
                 onPress={() => setSelectedDate(value)}
+                activeOpacity={0.8}
                 accessibilityRole="button"
                 accessibilityState={{ selected: active }}
               >
@@ -372,16 +407,17 @@ export default function TeacherAttendanceScreen() {
                 >
                   {day.getDate()}
                 </Text>
+                <View
+                  style={[
+                    styles.todayDot,
+                    isToday &&
+                      (active ? styles.todayDotActive : styles.todayDotHeader),
+                  ]}
+                />
               </TouchableOpacity>
             );
           })}
         </View>
-        <Text style={styles.monthLabel}>
-          {chosenDate.toLocaleDateString("en-IN", {
-            month: "long",
-            year: "numeric",
-          })}
-        </Text>
       </LinearGradient>
 
       <ScrollView
@@ -393,7 +429,7 @@ export default function TeacherAttendanceScreen() {
               setRefreshing(true);
               void load();
             }}
-            tintColor={BLUE}
+            tintColor={PINK}
           />
         }
         contentContainerStyle={[
@@ -401,9 +437,10 @@ export default function TeacherAttendanceScreen() {
           { paddingBottom: Math.max(insets.bottom, 16) + 24 },
         ]}
       >
+        {/* Day Summary Card */}
         <View style={styles.summaryCard}>
           <View style={styles.summaryIcon}>
-            <Feather name="check-square" size={22} color={BLUE} />
+            <Feather name="check-square" size={20} color={PINK_DARK} />
           </View>
           <View style={styles.summaryText}>
             <Text style={styles.summaryTitle}>{dateLabel(chosenDate)}</Text>
@@ -411,17 +448,21 @@ export default function TeacherAttendanceScreen() {
               {markedPeriods} of {scheduled.length} periods have attendance
               saved
             </Text>
+            <View style={styles.progressTrack}>
+              <View
+                style={[
+                  styles.progressFill,
+                  { width: `${completionPercent}%` },
+                ]}
+              />
+            </View>
           </View>
           <View style={styles.summaryBadge}>
-            <Text style={styles.summaryBadgeText}>
-              {scheduled.length
-                ? Math.round((markedPeriods / scheduled.length) * 100)
-                : 0}
-              %
-            </Text>
+            <Text style={styles.summaryBadgeText}>{completionPercent}%</Text>
           </View>
         </View>
 
+        {/* Section Heading */}
         <View style={styles.sectionHeader}>
           <View>
             <Text style={styles.sectionTitle}>Your assigned periods</Text>
@@ -437,14 +478,14 @@ export default function TeacherAttendanceScreen() {
 
         {loading ? (
           <View style={styles.stateCard}>
-            <ActivityIndicator size="large" color={BLUE} />
+            <ActivityIndicator size="large" color={PINK} />
             <Text style={styles.stateText}>
               Loading your assigned timetable…
             </Text>
           </View>
         ) : loadError ? (
           <View style={styles.stateCard}>
-            <Feather name="alert-circle" size={32} color="#D65B69" />
+            <Feather name="alert-circle" size={30} color="#D65B69" />
             <Text style={styles.emptyTitle}>Could not load attendance</Text>
             <Text style={styles.emptyText}>{loadError}</Text>
             <TouchableOpacity
@@ -460,7 +501,7 @@ export default function TeacherAttendanceScreen() {
         ) : scheduled.length === 0 ? (
           <View style={styles.stateCard}>
             <View style={styles.emptyIcon}>
-              <Feather name="calendar" size={25} color={BLUE} />
+              <Feather name="calendar" size={24} color={PINK_DARK} />
             </View>
             <Text style={styles.emptyTitle}>No assigned periods</Text>
             <Text style={styles.emptyText}>
@@ -470,45 +511,60 @@ export default function TeacherAttendanceScreen() {
           </View>
         ) : (
           scheduled.map((row) => (
-            <View key={row.id} style={styles.periodCard}>
+            <View
+              key={row.id}
+              style={[styles.periodCard, row.marked && styles.periodCardMarked]}
+            >
               <View style={styles.timeColumn}>
-                <Text style={styles.periodNumber}>P{row.periodNumber}</Text>
+                <Text
+                  style={[
+                    styles.periodNumber,
+                    row.marked && styles.periodNumberMarked,
+                  ]}
+                >
+                  P{row.periodNumber}
+                </Text>
                 <View style={styles.timeLine} />
               </View>
+
               <View style={styles.periodBody}>
                 <Text style={styles.subjectName} numberOfLines={1}>
                   {row.subjectName}
                 </Text>
-                <Text style={styles.className}>
+                <Text style={styles.className} numberOfLines={1}>
                   {row.className} · {row.batchName}
                 </Text>
                 <View style={styles.timeRow}>
-                  <Feather name="clock" size={13} color={MUTED} />
+                  <Feather name="clock" size={12.5} color={MUTED} />
                   <Text style={styles.timeText}>
                     {timeLabel(row.start)} – {timeLabel(row.end)}
                   </Text>
                 </View>
+
                 {row.marked ? (
-                  <View style={styles.savedRow}>
+                  <View style={styles.savedPill}>
                     <View style={styles.savedDot} />
                     <Text style={styles.savedText}>
-                      Attendance saved · {row.presentCount}/{row.markedCount}{" "}
-                      present
+                      Saved · {row.presentCount}/{row.markedCount} present
                     </Text>
                   </View>
                 ) : (
-                  <Text style={styles.pendingText}>Attendance not marked</Text>
+                  <View style={styles.pendingPill}>
+                    <Text style={styles.pendingText}>Not marked yet</Text>
+                  </View>
                 )}
               </View>
+
               <TouchableOpacity
                 style={[styles.markButton, row.marked && styles.editButton]}
                 onPress={() => openMarking(row)}
+                activeOpacity={0.8}
                 accessibilityRole="button"
               >
                 <Feather
                   name={row.marked ? "edit-2" : "check"}
-                  size={15}
-                  color={row.marked ? BLUE : WHITE}
+                  size={14}
+                  color={row.marked ? PINK_DARK : WHITE}
                 />
                 <Text
                   style={[
@@ -522,6 +578,7 @@ export default function TeacherAttendanceScreen() {
             </View>
           ))
         )}
+
         <Text style={styles.footerNote}>
           Choose a date above to view the classes assigned to you for that
           weekday. Attendance is recorded separately for each period.
@@ -533,70 +590,139 @@ export default function TeacherAttendanceScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: BG },
+
   header: {
-    backgroundColor: PURPLE,
     paddingHorizontal: 18,
-    paddingBottom: 17,
-    borderBottomLeftRadius: 26,
-    borderBottomRightRadius: 26,
+    paddingBottom: 18,
+    borderBottomLeftRadius: 28,
+    borderBottomRightRadius: 28,
   },
+
   headerTop: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
-    marginBottom: 18,
+    gap: 11,
+    marginBottom: 14,
   },
+
   backButton: {
     width: 40,
     height: 40,
     borderRadius: 13,
-    backgroundColor: "#FFFFFF20",
+    backgroundColor: "rgba(255,255,255,0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.26)",
     alignItems: "center",
     justifyContent: "center",
   },
+
   headerText: { flex: 1 },
-  title: { color: WHITE, fontSize: 24, fontWeight: "900" },
-  subtitle: { color: "#F0E9FF", fontSize: 12, marginTop: 3 },
+
+  eyebrow: {
+    color: "#FFE0EC",
+    fontSize: 9,
+    fontWeight: "900",
+    letterSpacing: 1.5,
+  },
+
+  title: { color: WHITE, fontSize: 24, fontWeight: "900", marginTop: 1 },
+
+  subtitle: { color: "#F7E6FF", fontSize: 11.5, fontWeight: "600", marginTop: 2 },
+
   refreshButton: {
     width: 40,
     height: 40,
     borderRadius: 13,
-    backgroundColor: "#FFFFFF20",
+    backgroundColor: "rgba(255,255,255,0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.26)",
     alignItems: "center",
     justifyContent: "center",
   },
-  weekStrip: { flexDirection: "row", justifyContent: "space-between", gap: 4 },
+
+  monthBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 10,
+    paddingHorizontal: 2,
+  },
+
+  monthLabel: {
+    color: "#FFE0EC",
+    fontSize: 12,
+    fontWeight: "800",
+    letterSpacing: 0.3,
+  },
+
+  todayChip: {
+    backgroundColor: "rgba(255,255,255,0.2)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.35)",
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+
+  todayChipText: {
+    color: WHITE,
+    fontSize: 10.5,
+    fontWeight: "800",
+  },
+
+  weekStrip: { flexDirection: "row", justifyContent: "space-between", gap: 5 },
+
   dayCell: {
     flex: 1,
     minWidth: 0,
-    height: 66,
+    height: 68,
     borderRadius: 17,
     alignItems: "center",
     justifyContent: "center",
-    gap: 7,
+    gap: 4,
+    backgroundColor: "rgba(255,255,255,0.1)",
   },
-  dayCellActive: { backgroundColor: WHITE },
-  dayName: { color: "#E0D3FF", fontSize: 11, fontWeight: "700" },
-  dayNameActive: { color: PURPLE_DARK },
-  dayNumber: { color: WHITE, fontSize: 19, fontWeight: "900" },
+
+  dayCellActive: {
+    backgroundColor: WHITE,
+    shadowColor: PURPLE_DARK,
+    shadowOpacity: 0.16,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 4,
+  },
+
+  dayName: { color: "#FFE0EC", fontSize: 10.5, fontWeight: "700" },
+
+  dayNameActive: { color: PINK_DARK, fontWeight: "900" },
+
+  dayNumber: { color: WHITE, fontSize: 18, fontWeight: "900" },
+
   dayNumberActive: { color: NAVY },
-  futureDate: { color: "#D0C2F4" },
-  monthLabel: {
-    color: "#F0E9FF",
-    fontSize: 11,
-    fontWeight: "700",
-    textAlign: "center",
-    marginTop: 9,
+
+  futureDate: { color: "rgba(255,255,255,0.52)" },
+
+  todayDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: "transparent",
   },
+
+  todayDotHeader: { backgroundColor: "#FDE68A" },
+
+  todayDotActive: { backgroundColor: PINK },
+
   content: { padding: 16, gap: 13 },
+
   summaryCard: {
     backgroundColor: WHITE,
     borderRadius: 22,
     borderWidth: 1,
     borderColor: BORDER,
-    padding: 16,
+    padding: 15,
     shadowColor: PURPLE_DARK,
-    shadowOpacity: 0.05,
+    shadowOpacity: 0.06,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 4 },
     elevation: 2,
@@ -604,42 +730,79 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 12,
   },
+
   summaryIcon: {
-    width: 45,
-    height: 45,
-    borderRadius: 15,
-    backgroundColor: LAVENDER,
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: PINK_SOFT,
     alignItems: "center",
     justifyContent: "center",
   },
-  summaryText: { flex: 1 },
+
+  summaryText: { flex: 1, minWidth: 0 },
+
   summaryTitle: { color: NAVY, fontSize: 14, fontWeight: "900" },
-  summarySubtitle: { color: MUTED, fontSize: 11, lineHeight: 16, marginTop: 4 },
+
+  summarySubtitle: {
+    color: MUTED,
+    fontSize: 11,
+    fontWeight: "600",
+    lineHeight: 15,
+    marginTop: 3,
+  },
+
+  progressTrack: {
+    height: 6,
+    borderRadius: 999,
+    backgroundColor: LAVENDER,
+    overflow: "hidden",
+    marginTop: 8,
+  },
+
+  progressFill: {
+    height: "100%",
+    borderRadius: 999,
+    backgroundColor: PINK,
+  },
+
   summaryBadge: {
-    backgroundColor: "#E7F8F0",
-    borderRadius: 12,
-    paddingHorizontal: 10,
+    backgroundColor: GREEN_SOFT,
+    borderRadius: 13,
+    paddingHorizontal: 11,
     paddingVertical: 8,
   },
-  summaryBadgeText: { color: GREEN, fontSize: 14, fontWeight: "900" },
+
+  summaryBadgeText: { color: GREEN, fontSize: 14.5, fontWeight: "900" },
+
   sectionHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginTop: 5,
+    marginTop: 4,
   },
-  sectionTitle: { color: NAVY, fontSize: 19, fontWeight: "900", letterSpacing: -0.2 },
-  sectionSubtitle: { color: MUTED, fontSize: 12, marginTop: 4 },
+
+  sectionTitle: {
+    color: NAVY,
+    fontSize: 18,
+    fontWeight: "900",
+    letterSpacing: -0.2,
+  },
+
+  sectionSubtitle: { color: MUTED, fontSize: 11.5, fontWeight: "600", marginTop: 3 },
+
   countBadge: {
     minWidth: 34,
     height: 34,
     borderRadius: 12,
-    backgroundColor: LAVENDER,
+    backgroundColor: PINK_SOFT,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 8,
+    paddingHorizontal: 9,
   },
-  countBadgeText: { color: BLUE, fontWeight: "900" },
+
+  countBadgeText: { color: PINK_DARK, fontWeight: "900", fontSize: 12.5 },
+
   periodCard: {
     backgroundColor: WHITE,
     borderRadius: 21,
@@ -647,65 +810,104 @@ const styles = StyleSheet.create({
     borderColor: BORDER,
     padding: 14,
     shadowColor: PURPLE_DARK,
-    shadowOpacity: 0.045,
+    shadowOpacity: 0.05,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 3 },
     elevation: 2,
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: 11,
   },
-  timeColumn: { width: 34, alignItems: "center", alignSelf: "stretch" },
+
+  periodCardMarked: {
+    borderColor: "#CBEBD9",
+  },
+
+  timeColumn: { width: 36, alignItems: "center", alignSelf: "stretch" },
+
   periodNumber: {
-    color: BLUE,
+    color: PURPLE,
     fontSize: 11,
     fontWeight: "900",
     backgroundColor: LAVENDER,
-    paddingHorizontal: 6,
+    paddingHorizontal: 7,
     paddingVertical: 5,
-    borderRadius: 8,
+    borderRadius: 9,
     overflow: "hidden",
   },
+
+  periodNumberMarked: {
+    color: GREEN,
+    backgroundColor: GREEN_SOFT,
+  },
+
   timeLine: {
     width: 2,
     flex: 1,
-    minHeight: 15,
-    backgroundColor: "#DCD0FA",
+    minHeight: 16,
+    backgroundColor: BORDER,
     marginTop: 7,
     borderRadius: 1,
   },
+
   periodBody: { flex: 1, minWidth: 0 },
+
   subjectName: { color: NAVY, fontSize: 15, fontWeight: "900" },
-  className: { color: "#675B80", fontSize: 12, marginTop: 4 },
+
+  className: { color: PURPLE, fontSize: 12, fontWeight: "700", marginTop: 3 },
+
   timeRow: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 6 },
+
   timeText: { color: MUTED, fontSize: 11, fontWeight: "700" },
-  savedRow: {
+
+  savedPill: {
+    alignSelf: "flex-start",
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
+    backgroundColor: GREEN_SOFT,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
     marginTop: 8,
   },
+
   savedDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: GREEN },
+
   savedText: { color: GREEN, fontSize: 10, fontWeight: "800" },
+
+  pendingPill: {
+    alignSelf: "flex-start",
+    backgroundColor: PINK_SOFT,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    marginTop: 8,
+  },
+
   pendingText: {
-    color: "#B8791F",
+    color: PINK_DARK,
     fontSize: 10,
     fontWeight: "800",
-    marginTop: 8,
   },
+
   markButton: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 5,
-    backgroundColor: PURPLE,
+    backgroundColor: PINK,
     borderRadius: 13,
-    paddingHorizontal: 12,
+    paddingHorizontal: 13,
     paddingVertical: 11,
   },
+
   markButtonText: { color: WHITE, fontSize: 12, fontWeight: "900" },
-  editButton: { backgroundColor: LAVENDER },
-  editButtonText: { color: BLUE },
+
+  editButton: { backgroundColor: PINK_SOFT },
+
+  editButtonText: { color: PINK_DARK },
+
   stateCard: {
     backgroundColor: WHITE,
     borderRadius: 20,
@@ -717,35 +919,42 @@ const styles = StyleSheet.create({
     gap: 10,
     minHeight: 160,
   },
-  stateText: { color: MUTED, fontSize: 13 },
+
+  stateText: { color: MUTED, fontSize: 13, fontWeight: "600" },
+
   emptyIcon: {
     width: 48,
     height: 48,
     borderRadius: 16,
-    backgroundColor: LAVENDER,
+    backgroundColor: PINK_SOFT,
     alignItems: "center",
     justifyContent: "center",
   },
+
   emptyTitle: {
     color: NAVY,
     fontSize: 17,
     fontWeight: "900",
     textAlign: "center",
   },
+
   emptyText: {
     color: MUTED,
     fontSize: 12,
     lineHeight: 19,
     textAlign: "center",
   },
+
   retryButton: {
-    backgroundColor: PURPLE,
+    backgroundColor: PINK,
     paddingHorizontal: 18,
     paddingVertical: 11,
     borderRadius: 12,
     marginTop: 4,
   },
+
   retryButtonText: { color: WHITE, fontWeight: "800", fontSize: 12 },
+
   footerNote: {
     color: MUTED,
     fontSize: 11,

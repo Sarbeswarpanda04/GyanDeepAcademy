@@ -1,4 +1,3 @@
-
 import React, { useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -26,7 +25,6 @@ const NAVY = "#241344";
 const PURPLE = "#611CD0";
 const PURPLE_DARK = "#44109D";
 const PURPLE_BRIGHT = "#4C02F7";
-const BG = "#F3F3FF";
 const WHITE = "#FFFFFF";
 const MUTED = "#718096";
 const BORDER = "#E8E3F5";
@@ -69,7 +67,6 @@ export default function TeacherLoginScreen() {
     });
   };
 
-
   const login = async () => {
     if (loading) return;
 
@@ -96,7 +93,6 @@ export default function TeacherLoginScreen() {
     setLoading(true);
 
     try {
-      // Step 1: Verify teacher mobile number and PIN.
       const { data, error } = await supabase.functions.invoke(
         "teacher-pin-login",
         {
@@ -148,7 +144,6 @@ export default function TeacherLoginScreen() {
         );
       }
 
-      // Step 2: Validate the returned Supabase session.
       const accessToken = data?.session?.access_token;
       const refreshToken = data?.session?.refresh_token;
 
@@ -158,7 +153,6 @@ export default function TeacherLoginScreen() {
         );
       }
 
-      // Step 3: Establish the authenticated Supabase session.
       const {
         data: sessionData,
         error: sessionError,
@@ -179,13 +173,9 @@ export default function TeacherLoginScreen() {
         );
       }
 
-      // Step 4: Navigate to the dashboard after successful authentication.
       router.replace("/teacher/teacher-dashboard" as never);
-
     } catch (error: unknown) {
       console.error("[teacher-login] Login failed:", error);
-
-      // Restore the login form only when authentication fails.
       setLoading(false);
 
       showAlert(
@@ -198,8 +188,6 @@ export default function TeacherLoginScreen() {
     }
   };
 
-  // Show the shared full-screen splash while the teacher is authenticating.
-  // On success, keep it visible until router.replace mounts the dashboard.
   if (loading) {
     return <AppLoadingScreen />;
   }
@@ -232,7 +220,7 @@ export default function TeacherLoginScreen() {
           contentContainerStyle={[
             styles.scrollContent,
             {
-              paddingTop: Math.max(insets.top, 12) + 8,
+              paddingTop: Math.max(insets.top, 12) + 6,
               paddingBottom: Math.max(insets.bottom, 14) + 12,
             },
           ]}
@@ -240,6 +228,7 @@ export default function TeacherLoginScreen() {
           showsVerticalScrollIndicator={false}
           bounces={false}
         >
+          {/* Top Bar */}
           <View style={styles.topBar}>
             <Pressable
               onPress={() => router.back()}
@@ -249,21 +238,26 @@ export default function TeacherLoginScreen() {
               hitSlop={8}
             >
               <Feather
-                name="chevron-left"
-                size={26}
+                name="arrow-left"
+                size={20}
                 color={WHITE}
               />
             </Pressable>
 
-            <Text style={styles.topTitle}>Teacher Login</Text>
+            <View style={styles.topBadge}>
+              <Feather name="book-open" size={12} color="#E9DDFF" />
+              <Text style={styles.topTitle}>Teacher Portal</Text>
+            </View>
+
             <View style={styles.topBarSpacer} />
           </View>
 
           <View style={styles.content}>
+            {/* Brand & Greeting */}
             <View style={styles.brandBlock}>
               <View style={styles.logoGlow}>
                 <LinearGradient
-                  colors={["#FFFFFF", "#F0E7FF"]}
+                  colors={["#FFFFFF", "#F2ECFF"]}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 1 }}
                   style={styles.logoSurface}
@@ -292,17 +286,28 @@ export default function TeacherLoginScreen() {
               </Text>
 
               <Text style={styles.subtitle}>
-                Sign in with the mobile number and 4-digit PIN
-                provided by your institute.
+                Sign in with your registered mobile number and 4-digit PIN.
               </Text>
             </View>
 
+            {/* Login Form Card */}
             <View style={styles.formCard}>
-              <Text style={styles.label}>
-                Registered mobile number
-              </Text>
+              <View style={styles.fieldHeaderRow}>
+                <View style={styles.fieldLabelGroup}>
+                  <Feather name="phone" size={13} color={PURPLE} />
+                  <Text style={styles.label}>
+                    Registered mobile number
+                  </Text>
+                </View>
+                <Text style={styles.fieldTag}>10 DIGITS</Text>
+              </View>
 
-              <View style={styles.phoneInputWrap}>
+              <View
+                style={[
+                  styles.phoneInputWrap,
+                  phone.length === 10 && styles.phoneInputVerified,
+                ]}
+              >
                 <Text style={styles.countryText}>+91</Text>
 
                 <View style={styles.inputDivider} />
@@ -313,7 +318,7 @@ export default function TeacherLoginScreen() {
                   onChangeText={(value) =>
                     setPhone(value.replace(/\D/g, "").slice(0, 10))
                   }
-                  placeholder="Enter mobile number"
+                  placeholder="Enter 10-digit mobile number"
                   placeholderTextColor="#9A93AA"
                   keyboardType="phone-pad"
                   maxLength={10}
@@ -321,6 +326,7 @@ export default function TeacherLoginScreen() {
                   textContentType="telephoneNumber"
                   editable={!loading}
                   returnKeyType="next"
+                  onSubmitEditing={() => pinInputRef.current?.focus()}
                   selectionColor={PURPLE}
                 />
 
@@ -330,16 +336,25 @@ export default function TeacherLoginScreen() {
                     size={18}
                     color="#16A34A"
                   />
-                ) : null}
+                ) : (
+                  <Feather
+                    name="smartphone"
+                    size={17}
+                    color="#B2A6CA"
+                  />
+                )}
               </View>
 
               <View style={styles.pinLabelRow}>
-                <Text style={styles.label}>
-                  4-digit login PIN
-                </Text>
+                <View style={styles.fieldLabelGroup}>
+                  <Feather name="lock" size={13} color={PURPLE} />
+                  <Text style={styles.label}>
+                    4-digit login PIN
+                  </Text>
+                </View>
 
                 <Text style={styles.pinHint}>
-                  4 DIGITS
+                  {pin.length}/4 ENTERED
                 </Text>
               </View>
 
@@ -400,32 +415,52 @@ export default function TeacherLoginScreen() {
                   />
                 </Pressable>
 
-                <Pressable
-                  onPress={() =>
-                    setShowPin((current) => !current)
-                  }
-                  hitSlop={10}
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    showPin ? "Hide PIN" : "Show PIN"
-                  }
-                  style={styles.showPinButton}
-                >
-                  <Feather
-                    name={showPin ? "eye-off" : "eye"}
-                    size={18}
-                    color={PURPLE}
-                  />
+                <View style={styles.pinControlsRow}>
+                  <Pressable
+                    onPress={() =>
+                      setShowPin((current) => !current)
+                    }
+                    hitSlop={10}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      showPin ? "Hide PIN" : "Show PIN"
+                    }
+                    style={styles.showPinButton}
+                  >
+                    <Feather
+                      name={showPin ? "eye-off" : "eye"}
+                      size={15}
+                      color={PURPLE}
+                    />
 
-                  <Text style={styles.showPinText}>
-                    {showPin ? "Hide PIN" : "Show PIN"}
-                  </Text>
-                </Pressable>
+                    <Text style={styles.showPinText}>
+                      {showPin ? "Hide PIN" : "Show PIN"}
+                    </Text>
+                  </Pressable>
+
+                  {pin.length > 0 ? (
+                    <Pressable
+                      onPress={() => setPin("")}
+                      hitSlop={10}
+                      accessibilityRole="button"
+                      accessibilityLabel="Clear PIN"
+                      style={styles.clearPinButton}
+                    >
+                      <Feather
+                        name="delete"
+                        size={14}
+                        color={MUTED}
+                      />
+                      <Text style={styles.clearPinText}>Clear</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
               </View>
 
               <Pressable
-                style={[
+                style={({ pressed }) => [
                   styles.loginButton,
+                  pressed && !loading && styles.loginButtonPressed,
                   loading && styles.disabled,
                 ]}
                 onPress={login}
@@ -446,13 +481,17 @@ export default function TeacherLoginScreen() {
                     <ActivityIndicator color={WHITE} />
                   ) : (
                     <>
+                      <Feather
+                        name="log-in"
+                        size={18}
+                        color={WHITE}
+                      />
                       <Text style={styles.loginText}>
-                        Sign in
+                        Sign in to Portal
                       </Text>
-
                       <Feather
                         name="arrow-right"
-                        size={19}
+                        size={18}
                         color={WHITE}
                       />
                     </>
@@ -462,19 +501,27 @@ export default function TeacherLoginScreen() {
 
               <View style={styles.secureNote}>
                 <Feather
-                  name="check-circle"
+                  name="shield"
                   size={14}
                   color={PURPLE}
                 />
 
                 <Text style={styles.secureText}>
-                  Secure teacher access
+                  Protected institute teacher authentication
                 </Text>
               </View>
 
-              <Text style={styles.helpText}>
-                Forgot your PIN? Contact your institute owner to reset it.
-              </Text>
+              <View style={styles.helpBox}>
+                <Feather
+                  name="help-circle"
+                  size={14}
+                  color="#8C7BAE"
+                  style={styles.helpIcon}
+                />
+                <Text style={styles.helpText}>
+                  Forgot your PIN? Contact your institute owner to reset it.
+                </Text>
+              </View>
             </View>
           </View>
 
@@ -513,20 +560,20 @@ const styles = StyleSheet.create({
 
   orbTop: {
     position: "absolute",
-    width: 250,
-    height: 250,
-    borderRadius: 125,
-    top: -125,
+    width: 260,
+    height: 260,
+    borderRadius: 130,
+    top: -120,
     right: -95,
     backgroundColor: "rgba(255,255,255,0.08)",
   },
 
   orbBottom: {
     position: "absolute",
-    width: 200,
-    height: 200,
-    borderRadius: 100,
-    bottom: -90,
+    width: 220,
+    height: 220,
+    borderRadius: 110,
+    bottom: -95,
     left: -95,
     backgroundColor: "rgba(255,255,255,0.07)",
   },
@@ -534,7 +581,7 @@ const styles = StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
     justifyContent: "center",
-    paddingHorizontal: 22,
+    paddingHorizontal: 20,
   },
 
   topBar: {
@@ -544,20 +591,37 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 8,
+    marginBottom: 10,
   },
 
   backButton: {
     width: 40,
-    height: 42,
+    height: 40,
+    borderRadius: 13,
+    backgroundColor: "rgba(255,255,255,0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.22)",
+    alignItems: "center",
     justifyContent: "center",
+  },
+
+  topBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "rgba(255,255,255,0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.2)",
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
   },
 
   topTitle: {
     color: WHITE,
-    fontSize: 16,
+    fontSize: 13,
     fontWeight: "800",
-    letterSpacing: 0.2,
+    letterSpacing: 0.3,
   },
 
   topBarSpacer: {
@@ -568,21 +632,21 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 460,
     alignSelf: "center",
-    paddingBottom: 10,
+    paddingBottom: 8,
   },
 
   brandBlock: {
     alignItems: "center",
-    marginBottom: 20,
+    marginBottom: 18,
   },
 
   logoGlow: {
-    width: 104,
-    height: 104,
-    borderRadius: 32,
+    width: 102,
+    height: 102,
+    borderRadius: 30,
     padding: 4,
     marginBottom: 12,
-    backgroundColor: "rgba(255,255,255,0.22)",
+    backgroundColor: "rgba(255,255,255,0.24)",
     shadowColor: "#180044",
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.35,
@@ -592,7 +656,7 @@ const styles = StyleSheet.create({
 
   logoSurface: {
     flex: 1,
-    borderRadius: 28,
+    borderRadius: 26,
     padding: 10,
     alignItems: "center",
     justifyContent: "center",
@@ -609,7 +673,7 @@ const styles = StyleSheet.create({
     color: WHITE,
     fontSize: 25,
     fontWeight: "900",
-    letterSpacing: -0.8,
+    letterSpacing: -0.6,
     textAlign: "center",
     textShadowColor: "rgba(20,0,60,0.3)",
     textShadowOffset: { width: 0, height: 2 },
@@ -618,11 +682,11 @@ const styles = StyleSheet.create({
 
   brandTagline: {
     color: "#E7DAFF",
-    fontSize: 8,
+    fontSize: 8.5,
     fontWeight: "800",
     letterSpacing: 2,
     textAlign: "center",
-    marginTop: 6,
+    marginTop: 5,
   },
 
   brandAccent: {
@@ -630,12 +694,12 @@ const styles = StyleSheet.create({
     height: 3,
     borderRadius: 3,
     backgroundColor: "#D9C4FF",
-    marginTop: 12,
-    marginBottom: 12,
+    marginTop: 11,
+    marginBottom: 11,
   },
 
   heading: {
-    fontSize: 25,
+    fontSize: 24,
     fontWeight: "900",
     color: WHITE,
     textAlign: "center",
@@ -643,54 +707,78 @@ const styles = StyleSheet.create({
 
   subtitle: {
     color: "#E4D8FA",
-    fontSize: 12,
+    fontSize: 12.5,
     lineHeight: 18,
     textAlign: "center",
-    marginTop: 6,
-    paddingHorizontal: 8,
-    maxWidth: 330,
+    marginTop: 5,
+    paddingHorizontal: 10,
+    maxWidth: 340,
   },
 
   formCard: {
     backgroundColor: WHITE,
-    borderRadius: 24,
+    borderRadius: 26,
     padding: 20,
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.8)",
+    borderColor: "rgba(255,255,255,0.85)",
     shadowColor: "#190047",
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.18,
-    shadowRadius: 20,
-    elevation: 8,
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.2,
+    shadowRadius: 22,
+    elevation: 9,
+  },
+
+  fieldHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+
+  fieldLabelGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
   },
 
   label: {
     color: NAVY,
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: "800",
+  },
+
+  fieldTag: {
+    color: "#9B8AB8",
+    fontSize: 9.5,
+    fontWeight: "900",
+    letterSpacing: 1,
   },
 
   phoneInputWrap: {
     minHeight: 54,
-    borderRadius: 14,
-    borderWidth: 1.3,
+    borderRadius: 15,
+    borderWidth: 1.5,
     borderColor: BORDER,
     backgroundColor: "#FBFAFF",
-    paddingHorizontal: 13,
+    paddingHorizontal: 14,
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
     marginTop: 9,
   },
 
+  phoneInputVerified: {
+    borderColor: "#BBF7D0",
+    backgroundColor: "#F9FFF9",
+  },
+
   countryText: {
     color: PURPLE,
-    fontSize: 14,
+    fontSize: 14.5,
     fontWeight: "900",
   },
 
   inputDivider: {
-    height: 24,
+    height: 22,
     width: 1,
     backgroundColor: BORDER,
   },
@@ -700,25 +788,26 @@ const styles = StyleSheet.create({
     minWidth: 0,
     color: NAVY,
     fontSize: 15,
+    fontWeight: "700",
     paddingVertical: 12,
   },
 
   pinLabelRow: {
-    marginTop: 19,
+    marginTop: 18,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
   },
 
   pinHint: {
-    color: "#9B8AB8",
-    fontSize: 9,
-    fontWeight: "900",
-    letterSpacing: 1.2,
+    color: PURPLE,
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 0.6,
   },
 
   pinSection: {
-    marginTop: 12,
+    marginTop: 11,
   },
 
   pinBoxes: {
@@ -730,8 +819,8 @@ const styles = StyleSheet.create({
 
   pinBox: {
     flex: 1,
-    height: 64,
-    borderRadius: 15,
+    height: 62,
+    borderRadius: 16,
     borderWidth: 1.5,
     borderColor: "#E4DDF1",
     backgroundColor: "#FBFAFF",
@@ -741,30 +830,30 @@ const styles = StyleSheet.create({
 
   pinBoxActive: {
     borderColor: PURPLE,
-    backgroundColor: "#F7F1FF",
+    backgroundColor: "#F6F0FF",
     shadowColor: PURPLE,
     shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.12,
-    shadowRadius: 6,
+    shadowOpacity: 0.14,
+    shadowRadius: 7,
     elevation: 2,
   },
 
   pinBoxFilled: {
-    borderColor: "#C8B4F1",
-    backgroundColor: "#F7F1FF",
+    borderColor: "#C3ADF0",
+    backgroundColor: "#F5EEFF",
   },
 
   pinDigit: {
     color: PURPLE_DARK,
-    fontSize: 29,
-    lineHeight: 36,
+    fontSize: 28,
+    lineHeight: 34,
     fontWeight: "900",
     textAlign: "center",
   },
 
   pinCursor: {
     position: "absolute",
-    height: 23,
+    height: 22,
     width: 2,
     borderRadius: 2,
     backgroundColor: PURPLE,
@@ -777,31 +866,60 @@ const styles = StyleSheet.create({
     backgroundColor: "transparent",
   },
 
+  pinControlsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 16,
+    marginTop: 6,
+    marginBottom: 4,
+  },
+
   showPinButton: {
-    alignSelf: "center",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    paddingVertical: 11,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    backgroundColor: "#F6F1FF",
   },
 
   showPinText: {
     color: PURPLE,
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: "800",
   },
 
+  clearPinButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingVertical: 7,
+    paddingHorizontal: 8,
+  },
+
+  clearPinText: {
+    color: MUTED,
+    fontSize: 11.5,
+    fontWeight: "700",
+  },
+
   loginButton: {
-    height: 53,
-    borderRadius: 15,
+    height: 54,
+    borderRadius: 16,
     overflow: "hidden",
-    marginTop: 9,
-    shadowColor: PURPLE,
-    shadowOffset: { width: 0, height: 5 },
-    shadowOpacity: 0.2,
-    shadowRadius: 9,
-    elevation: 4,
+    marginTop: 8,
+    shadowColor: PURPLE_DARK,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.24,
+    shadowRadius: 11,
+    elevation: 5,
+  },
+
+  loginButtonPressed: {
+    transform: [{ scale: 0.99 }],
   },
 
   loginGradient: {
@@ -828,13 +946,28 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    marginTop: 13,
+    marginTop: 14,
   },
 
   secureText: {
-    color: MUTED,
-    fontSize: 10,
-    fontWeight: "600",
+    color: NAVY,
+    fontSize: 11,
+    fontWeight: "700",
+  },
+
+  helpBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: "#F1ECFA",
+  },
+
+  helpIcon: {
+    flexShrink: 0,
   },
 
   helpText: {
@@ -842,15 +975,15 @@ const styles = StyleSheet.create({
     fontSize: 11,
     lineHeight: 16,
     textAlign: "center",
-    marginTop: 11,
+    flexShrink: 1,
   },
 
   footerText: {
     color: "#E8DFFF",
-    fontSize: 9,
+    fontSize: 9.5,
     fontWeight: "800",
     letterSpacing: 1.6,
     textAlign: "center",
-    marginTop: 12,
+    marginTop: 14,
   },
 });
